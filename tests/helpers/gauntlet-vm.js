@@ -1,0 +1,165 @@
+'use strict';
+
+/**
+ * 本物の src/client/js/gauntlet.js を Node.js の vm で動かすための補助。
+ * DOM・Canvas・Audio はスタブにし、レベルは合成したピクセル(buildLevel)から作る。
+ * gauntlet.js は DOM に強く依存しユニットテストを書かない方針のため、統合テスト
+ * (tests/integration/gauntlet.test.js)で複数プレイヤーの振る舞いを確かめるのに使う。
+ */
+
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const JS_DIR = path.resolve(__dirname, '../../src/client/js');
+
+// index.html と同じ順序(vendor.js のうち、ゲームの進行に必要な state-machine.js だけを使う)
+const SCRIPTS = [
+  'game/base.js', 'game/game.js', 'game/pubsub.js', 'game/key.js', 'game/math.js',
+  'game/vendor/state-machine.js',
+  'coop/config.js', 'coop/targeting.js', 'coop/collision.js', 'coop/spawn.js',
+  'gauntlet.js',
+];
+
+const TILE = 32;
+const LEVEL_TW = 30;
+const LEVEL_TH = 30;
+const START_TILE = { tx: 10, ty: 10 };
+
+// レベル画像のピクセル値(gauntlet.js の PIXEL)と宝の番号(TREASURES の添字)
+const PIXEL = { WALL: 0x404000, START: 0x00F000, TREASURE: 0x008000, MONSTER: 0x400000, FLOOR: 0xFFFFFF };
+const TREASURE_INDEX = { FOOD1: 2, KEY: 5, POTION: 6, GOLD: 7 };
+const MONSTER_INDEX = { GHOST: 0 };
+
+// レベル番号 9 は Dungeon Two(ヘルプ表示がなく、開始後すぐ playing になる)
+const DEFAULT_NLEVEL = 9;
+
+/**
+ * どのプロパティを読んでも、呼んでも自分自身を返すスタブ($('id').down(...).update(...) などの連鎖用)。
+ * @returns {Function}
+ */
+function createDomStub() {
+  const proxy = new Proxy(function() {}, {
+    get(target, prop) {
+      if (prop === 'select') return () => [proxy, proxy, proxy, proxy];
+      if (prop === 'state') return 0;                       // Animator.state(描画の透明度に使う)
+      if (prop === Symbol.toPrimitive) return () => '';
+      return proxy;
+    },
+    apply() { return proxy; },
+    construct() { return proxy; },
+  });
+  return proxy;
+}
+
+/**
+ * 外周が壁で、START_TILE に開始地点がある 30×30 のレベルを、RGBA のピクセル列で作る。
+ * @param {Array<[number, number, number]>} placements - [tx, ty, ピクセル値]
+ * @returns {number[]}
+ */
+function buildLevel(placements) {
+  const grid = [];
+  for (let ty = 0; ty < LEVEL_TH; ty++) {
+    for (let tx = 0; tx < LEVEL_TW; tx++) {
+      const border = tx === 0 || ty === 0 || tx === LEVEL_TW - 1 || ty === LEVEL_TH - 1;
+      grid.push(border ? PIXEL.WALL : PIXEL.FLOOR);
+    }
+  }
+  grid[START_TILE.tx + START_TILE.ty * LEVEL_TW] = PIXEL.START;
+  for (const placement of placements) {
+    grid[placement[0] + placement[1] * LEVEL_TW] = placement[2];
+  }
+  const data = [];
+  for (const pixel of grid) data.push((pixel >> 16) & 0xFF, (pixel >> 8) & 0xFF, pixel & 0xFF, 255);
+  return data;
+}
+
+/** @returns {number} 宝のピクセル値 */
+function treasurePixel(name) { return PIXEL.TREASURE | (TREASURE_INDEX[name] << 4); }
+
+/** @returns {number} モンスターのピクセル値 */
+function monsterPixel(name) { return PIXEL.MONSTER | (MONSTER_INDEX[name] << 4); }
+
+/**
+ * gauntlet.js を読み込み、メニューで 1 キー(Warrior)を押してゲームを開始する。
+ *
+ * @param {{ search?: string, placements?: Array<[number, number, number]>, nlevel?: number }} [options]
+ *   search: URL のクエリ(例: '?players=4')、placements: レベルに置く物、nlevel: 開始するレベル番号
+ * @returns {{ game: object, sandbox: object }}
+ */
+function startGame(options) {
+  const opts = options || {};
+  const stub = createDomStub();
+  const pixels = buildLevel(opts.placements || []);
+  const sandbox = {
+    console,
+    navigator: { userAgent: 'node' },
+    document: { addEventListener() {}, createElement() { return stub; } },
+    location: { search: opts.search || '' },
+    $: () => stub,
+    Animator: function() { return stub; },
+    CSSStyleSubject: function() { return stub; },
+    AudioFX: { mute: true },
+  };
+  sandbox.Animator.tx = {};
+  sandbox.window = sandbox;
+  vm.createContext(sandbox);
+  for (const file of SCRIPTS) {
+    vm.runInContext(fs.readFileSync(path.join(JS_DIR, file), 'utf8'), sandbox, { filename: file });
+  }
+
+  const Game = sandbox.Game;
+  const fakeContext = { fillRect() {}, clearRect() {}, drawImage() {} };
+  Game.createCanvas = () => ({ width: 0, height: 0, getContext: () => fakeContext });
+  // Game.parseImage はキャンバスに描いた画像からピクセルを読む。合成したピクセルを返す
+  Game.renderToCanvas = () => ({ getContext: () => ({ getImageData: () => ({ data: pixels }) }) });
+  Game.storage = () => ({});
+  Game.Key.map = () => {};
+  Game.loadResources = (images, sounds, callback) => {
+    const loaded = {};
+    for (const sound of sounds) {
+      loaded[sound.id] = { play() { return {}; }, stop() {}, fade() {}, audio: { ended: true, paused: true } };
+    }
+    callback({ images: { backgrounds: {}, entities: {} }, sounds: loaded });
+  };
+
+  const game = sandbox.Gauntlet();
+  game.run({ start() {}, setSize() {}, canvas: { fade() {} } });
+  for (const level of game.cfg.levels) level.source = { width: LEVEL_TW, height: LEVEL_TH };
+  game.storage['gauntlet.nlevel'] = opts.nlevel === undefined ? DEFAULT_NLEVEL : opts.nlevel;
+  game.cfg.keys[0].action.call(game);   // メニューで 1 キー(Warrior で開始)
+  return { game, sandbox };
+}
+
+/**
+ * 指定したフレーム数だけ game.update を呼ぶ。
+ * @param {object} game
+ * @param {number} frames
+ * @param {{ frame: number }} [clock] - フレーム番号を続きから数えるときに渡す
+ */
+function advance(game, frames, clock) {
+  const counter = clock || { frame: 0 };
+  for (let n = 0; n < frames; n++) game.update(++counter.frame);
+}
+
+/** @returns {string} エンティティがいるタイル('tx,ty') */
+function tileOf(entity) {
+  return `${Math.floor(entity.x / TILE)},${Math.floor(entity.y / TILE)}`;
+}
+
+/**
+ * プレイヤーを当たり判定ごと (x, y) に移す(テストの配置用)。
+ * @param {object} game
+ * @param {object} player
+ * @param {number} x
+ * @param {number} y
+ */
+function movePlayer(game, player, x, y) {
+  game.map.unoccupy(player);
+  game.map.occupy(x, y, player);
+}
+
+module.exports = {
+  TILE, START_TILE, DIR: { RIGHT: 2, DOWN: 4 },
+  startGame, advance, tileOf, movePlayer, treasurePixel, monsterPixel,
+};

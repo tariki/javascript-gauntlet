@@ -1,0 +1,48 @@
+'use strict';
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+
+const CLIENT_DIR = path.resolve(__dirname, '../../../src/client');
+const html = fs.readFileSync(path.join(CLIENT_DIR, 'index.html'), 'utf8');
+
+// src を持つ <script> の src 属性(文書内の順)
+const scriptSrcs = Array.from(html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g), (m) => m[1]);
+const scriptPaths = scriptSrcs.map((src) => src.split('?')[0]);
+
+describe('index.html', () => {
+  it('src を持つ全ての <script> に、同じ値の ?v= が付いている', () => {
+    // 値は PROTOCOL_VERSION と同じにする(docs/repository-structure.md)。protocol.js の追加時に突き合わせる
+    const versions = scriptSrcs.map((src) => (/\?v=(\d+)$/.exec(src) || [])[1]);
+    assert.ok(versions.length > 0);
+    assert.ok(versions.every((v) => v !== undefined), `?v= のない script: ${scriptSrcs.join(', ')}`);
+    assert.equal(new Set(versions).size, 1, `?v= の値が揃っていない: ${versions.join(', ')}`);
+  });
+
+  it('js/coop/ の全ファイルを読み込んでいる', () => {
+    const coopFiles = fs.readdirSync(path.join(CLIENT_DIR, 'js/coop'))
+      .filter((name) => name.endsWith('.js'))
+      .map((name) => `js/coop/${name}`);
+    const missing = coopFiles.filter((file) => !scriptPaths.includes(file));
+    assert.deepEqual(missing, []);
+  });
+
+  it('vendor.js → game.js → js/coop/ → gauntlet.js の順に読み込み、gauntlet.js が最後である', () => {
+    const vendor = scriptPaths.indexOf('js/vendor.js');
+    const game = scriptPaths.indexOf('js/game.js');
+    const gauntlet = scriptPaths.indexOf('js/gauntlet.js');
+    const coop = scriptPaths
+      .map((p, index) => ({ p, index }))
+      .filter(({ p }) => p.startsWith('js/coop/'))
+      .map(({ index }) => index);
+    assert.ok(vendor >= 0 && vendor < game, 'vendor.js は game.js より前');
+    assert.ok(coop.every((index) => index > game && index < gauntlet), 'js/coop/ は game.js と gauntlet.js の間');
+    assert.equal(gauntlet, scriptPaths.length - 1, 'gauntlet.js は最後');
+  });
+
+  it('js/coop/config.js を他の js/coop/ より先に読み込む(依存される側が先)', () => {
+    const coop = scriptPaths.filter((p) => p.startsWith('js/coop/'));
+    assert.equal(coop[0], 'js/coop/config.js');
+  });
+});

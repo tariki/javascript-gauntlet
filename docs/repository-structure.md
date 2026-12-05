@@ -29,7 +29,7 @@ javascript-gauntlet/
 ├── tests/                         # [新規] 自動テスト
 │   ├── unit/
 │   ├── integration/
-│   └── helpers/
+│   └── helpers/               # factories.js(テスト用プレイヤーの生成)など
 ├── scripts/                       # [新規] 開発用スクリプト
 ├── docs/                          # 永続ドキュメント
 │   └── ideas/                     # 壁打ち・アイデアメモ
@@ -73,7 +73,7 @@ javascript-gauntlet/
 | `protocol.js` | Protocol | ○ | `PROTOCOL_VERSION`、メッセージ種別、エラーコード(`ERROR`)、サウンド番号表(`SOUND`)と FX 番号表(`FX`)、INPUT/SNAPSHOT のエンコード/デコード、部屋コード形式、表示名の正規化 |
 | `team-rules.js` | ロジック | ○ | `TeamRules`: チーム残機・復活・観戦・ゲームオーバー・出口ルール |
 | `targeting.js` | ロジック | ○ | 最も近い操作可能プレイヤーの選択 |
-| `collision.js` | ロジック | ○ | `Map.occupied` でプレイヤーとの判定を飛ばす条件(`skipPlayer`。武器のすり抜け・重なり済みの相手) |
+| `collision.js` | ロジック | ○ | `Map.occupied` でプレイヤーとの判定を飛ばす条件(`skipPlayer`。武器のすり抜け・重なり済みの相手・マップ外)、射撃で宝が壊れるかの判定(`destroysTreasure`) |
 | `camera.js` | ロジック | ○ | 重心計算とクランプ(`viewFor`)、移動後に全員が画面に収まるかの判定(`fitsAfterMove`) |
 | `spawn.js` | ロジック | ○ | 空きマス探索(`findFreeSpot` の計算部分) |
 | `input-state.js` | ロジック | ○ | キー状態 → `PlayerInput` の合成、ビットフラグ変換、ポーションの「離した」検出、ゲームパッドの不感帯処理 |
@@ -141,7 +141,7 @@ javascript-gauntlet/
 <script>Game.run(Gauntlet);</script>   <!-- 既存のインラインスクリプト(src がないため ?v= は付けない) -->
 ```
 - 依存される側を先に読み込む。新しいファイルを追加したら、この順序と本書の表を更新する
-- `src` 属性を持つ全ての `<script>` に `?v=<PROTOCOL_VERSION>` を付ける(上の例の `1` は `PROTOCOL_VERSION` の値)。`src` のないインラインの `<script>` と、CSS の `<link>` には付けない。`tests/unit/coop/index-html.test.js` が、付け忘れと値の不一致、`js/coop/` のファイルの読み込み漏れを検査する。`PROTOCOL_VERSION` を上げたら書き換え、古いファイルがキャッシュから使われるのを防ぐ
+- `src` 属性を持つ全ての `<script>` に `?v=<PROTOCOL_VERSION>` を付ける(上の例の `1` は `PROTOCOL_VERSION` の値。`protocol.js` を追加するまでは `1` とし、`index-html.test.js` は全 `<script>` の値が揃っていることだけを検査する)。`src` のないインラインの `<script>` と、CSS の `<link>` には付けない。`tests/unit/coop/index-html.test.js` が、付け忘れと値の不一致、`js/coop/` のファイルの読み込み漏れを検査する。`PROTOCOL_VERSION` を上げたら書き換え、古いファイルがキャッシュから使われるのを防ぐ
 - `js/coop/` は結合しない(ビルド不要の方針。HTTP/2 環境では複数ファイルでも読み込みは十分速い)
 
 ### index.html と CSS の変更(src/client/)
@@ -225,14 +225,15 @@ tests/
 │   └── scripts/
 │       └── build-assets.test.js   # 結合結果が、コミットされている js/game.js / js/vendor.js と一致することを検査
 ├── integration/
-│   └── relay.test.js          # createRelayServer で中継サーバーを起動し、クライアントで接続するシナリオ(relay.js はここで検証する)
-└── helpers/                   # テスト用の共通処理(偽ソケット、テスト用プレイヤー生成など)
+│   ├── relay.test.js          # createRelayServer で中継サーバーを起動し、クライアントで接続するシナリオ(relay.js はここで検証する)
+│   └── gauntlet.test.js       # 本物の gauntlet.js を vm で動かし、複数プレイヤーの振る舞いと1人プレイの回帰を検査
+└── helpers/                   # テスト用の共通処理(偽ソケット、テスト用プレイヤー生成(factories.js)、gauntlet.js を vm で起動する gauntlet-vm.js など)
 ```
 
 **命名規則**:
 - ユニットテスト: `[テスト対象ファイル名].test.js`(例: `src/client/js/coop/team-rules.js` → `tests/unit/coop/team-rules.test.js`)
 - 統合テスト: `[機能].test.js`
-- 例外: `index-html.test.js`(`index.html` の検査)と `state-machine.test.js`(状態遷移の定義の検査)は対応するファイル名を持たない。`docs/architecture.md` の「プロトコルのバージョン」が挙げる `?v=` の検査は `index-html.test.js` で行う
+- 例外: `index-html.test.js`(`index.html` の検査)と `state-machine.test.js`(状態遷移の定義の検査)は対応するファイル名を持たない。`integration/gauntlet.test.js` はゲーム本体(`gauntlet.js`)の統合テストで、`gauntlet.js` にテストを書かない原則の例外である(`docs/architecture.md` の「既存コードの扱い」)。`docs/architecture.md` の「プロトコルのバージョン」が挙げる `?v=` の検査は `index-html.test.js` で行う
 - ブラウザ専用のファイル(×)と `relay-url.js` はテストせず、カバレッジの集計からも除く(`docs/architecture.md` のテスト戦略。除外リストは本書の表の × と同じにする)
 - E2Eテストは手動のため、ディレクトリを作らない(手順は `docs/functional-design.md` のテスト戦略)
 

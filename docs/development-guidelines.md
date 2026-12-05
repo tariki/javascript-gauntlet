@@ -336,14 +336,15 @@ PRD F4 のチーム残機ルールを TeamRules として実装した。
 | 種類 | 対象 | ツール | 目標 |
 |---|---|---|---|
 | ユニットテスト | `src/client/js/coop/` の純粋モジュール、`src/server/` の部屋管理・検証 | `node:test` + `node:assert/strict` | 行カバレッジ 80% 以上 |
-| 統合テスト | 中継サーバー + 複数クライアントの通信シナリオ | `node:test` + `ws` クライアント | 主要シナリオ(機能設計書のテスト戦略)を網羅 |
+| 統合テスト | 中継サーバー + 複数クライアントの通信シナリオ。`gauntlet.js` を vm で動かすゲームの振る舞い(`tests/integration/gauntlet.test.js`) | `node:test` + `ws` クライアント / `vm` | 主要シナリオ(機能設計書のテスト戦略)を網羅 |
 | 手動テスト | ゲーム本体(`src/client/js/gauntlet.js`)、ゲームパッド、音、体感遅延 | ブラウザ | 手動回帰チェック + フェーズごとのE2Eシナリオ |
 
 ### テストの配置と命名
 
 - テストは `tests/` の下に、対象のパスに対応させて置く: `src/client/js/coop/team-rules.js` → `tests/unit/coop/team-rules.test.js`、`src/server/room-manager.js` → `tests/unit/server/room-manager.test.js`。中継サーバーとクライアントを組み合わせるテストは `tests/integration/[機能].test.js`
 - ファイル名は `[テスト対象ファイル名].test.js`。`npm test` は `tests/**/*.test.js` だけを実行する(`tests/helpers/` のファクトリなどは `.test.js` を付けない)
-- `src/client/js/gauntlet.js` のロジックにはテストを書かない(ルールは `js/coop/` に切り出してテストする)。例外は次の2つ(詳細は `docs/repository-structure.md` の「tests/」節):
+- `src/client/js/gauntlet.js` のロジックにはユニットテストを書かない(ルールは `js/coop/` に切り出してテストする)。例外は次の3つ(詳細は `docs/repository-structure.md` の「tests/」節):
+  - `tests/integration/gauntlet.test.js`: 本物の `gauntlet.js` を `vm` で動かし(DOM・Canvas・音はスタブ、レベルは合成したピクセル。`tests/helpers/gauntlet-vm.js`)、複数プレイヤーの配置・衝突・追跡・射撃・出口・死亡と、1人プレイの回帰を確かめる。`gauntlet.js` の振る舞いを変えたらここにシナリオを足す。見た目・音・操作感は確かめられないため、手動回帰チェックは引き続き行う
   - `tests/unit/coop/state-machine.test.js`: `gauntlet.js` の `cfg.state`(状態遷移の定義)を `vm` で読み出し、遷移表どおりかを検査する
   - `tests/unit/coop/index-html.test.js`: `index.html` の `src` を持つ全 `<script>` に `?v=<PROTOCOL_VERSION>` が付いているか、`js/coop/` のファイルの読み込み漏れがないかを検査する
 - `scripts/build-assets.js` のテストは `tests/unit/scripts/build-assets.test.js`
