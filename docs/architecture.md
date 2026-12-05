@@ -47,7 +47,7 @@
 |------|-----------|------|----------|
 | node:test / node:assert | Node.js 組み込み | ユニットテスト・統合テスト | 追加依存ゼロ。CommonJS のモジュールをそのまま読み込める。カバレッジも `--experimental-test-coverage` で取得可能 |
 | ESLint | 9.x(flat config) | 新規コードの静的解析 | 未定義変数・未使用変数などのバグを早期検出。対象は新規ディレクトリのみとし、既存コードの大量修正を避ける |
-| Python 3 `http.server` | devcontainer 同梱 | 開発時の静的ファイル配信 | 追加インストール不要。localhost で配信するため Gamepad API・クリップボードも使える |
+| Python 3 `http.server` | Debian 12 の `python3`(3.11) | 開発時の静的ファイル配信 | 標準ライブラリだけで動く。元イメージには `python3-minimal` しかないため、devcontainer の作成時に `python3` パッケージを入れる。localhost で配信するため Gamepad API・クリップボードも使える |
 | 結合スクリプト(`scripts/build-assets.js`) | 自作(Node.js) | `src/client/js/game.js` / `src/client/js/vendor.js` の再生成 | 既存の Ruby/Rake 環境(`Rakefile`)は gem が古く現行 Ruby で動かないため削除した。旧 `Rakefile` と同じ順序で連結するだけの処理を Node.js で実装する |
 
 ## アーキテクチャパターン
@@ -563,8 +563,8 @@ module.exports = [
 - **対象**: `src/client/js/coop/` のロジック層・Protocol・Interpolator、`src/server/` の部屋管理
 - **カバレッジ目標**: Node.js でテストできるファイル(`docs/repository-structure.md` の「Node.jsでテスト可」が ○ のもの)と `src/server/` で、行カバレッジ 80% 以上。ブラウザ専用のファイル(`input-manager.js`、`host-session.js`、`guest-session.js`、`lobby-view.js`)と、`location` に依存する `relay-url.js` は集計から除く
 - **カバレッジの実行**: `node --test --experimental-test-coverage --test-coverage-lines=80 --test-coverage-include="src/client/js/coop/**" --test-coverage-include="src/server/**" --test-coverage-exclude="tests/**" --test-coverage-exclude="src/client/js/coop/{input-manager,host-session,guest-session,lobby-view,relay-url}.js" "tests/**/*.test.js"`(`npm run test:coverage`。80% を下回ると失敗する)
-  - 80% は対象ファイル全体の集計値で判定する(ファイル単位ではない)。`--test-coverage-include` を指定することで、テストから一度も読み込まれないファイルも0%として集計に入る
-  - 除外パターンの波括弧(`{...}`)が Node.js の glob で解釈されることは、`package.json` を作るときに実行して確認する
+  - 80% は対象ファイル全体の集計値で判定する(ファイル単位ではない)。テストから一度も読み込まれないファイルは、`--test-coverage-include` に一致しても集計に入らない(Node.js v26 で確認)。そのため、「Node.jsでテスト可」が ○ のファイルには必ず対応するテストファイルを置く(開発ガイドラインの「新しいモジュールを追加するとき」。レビューで確認する)
+  - 除外パターンの波括弧(`{...}`)は Node.js の glob で解釈される(Node.js v26 で確認済み)。集計対象のファイルが0件のときは成功扱いになる
 - **実行**: `npm test`(`node --test "tests/**/*.test.js"`。ディレクトリ指定ではなくグロブで指定する)
 
 ### 統合テスト
@@ -634,7 +634,7 @@ module.exports = [
 | globals | devDependencies | ESLint のグローバル定義(browser/node) | 追加時の最新メジャーに `^` を付ける |
 
 **方針**:
-- 具体的なバージョンは `package.json` を作成するときに確定し、`package-lock.json` をコミットする。devcontainer の作成時に `npm ci` を実行する(`.devcontainer/devcontainer.json` の `postCreateCommand` に戻す)
+- 具体的なバージョンは `package.json` を作成するときに確定し、`package-lock.json` をコミットする(導入時: eslint / @eslint/js `^9.39.5`、globals `^17.15.0`。ws は中継サーバーの実装時に追加する)。devcontainer の作成時に `npm ci` を実行する(`.devcontainer/devcontainer.json` の `postCreateCommand`)
 - `npm start` は中継サーバーを起動する(PaaS の既定の起動コマンドに合わせる)
 - クライアント(ブラウザ)用のライブラリは npm で追加しない。必要になった場合も既存と同様に `src/client/js/game/vendor/` へ同梱する
 - `engines.node` に `>=24` を指定する
