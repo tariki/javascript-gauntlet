@@ -32,9 +32,12 @@ TODO
 DEVELOPMENT
 ===========
 
-The game is 100% client side javascript and css. It should run when served up by any web server.
+The game is 100% client side javascript and css. Everything the browser needs lives in `src/client/`,
+and it should run when that directory is served up by any web server:
 
-Any changes to the following files will be reflected immediately on refresh of the browser
+    python3 -m http.server 8000 --directory src/client
+
+Any changes to the following files (under `src/client/`) will be reflected immediately on refresh of the browser
 
   - js/gauntlet.js
   - css/gauntlet.css
@@ -42,15 +45,15 @@ Any changes to the following files will be reflected immediately on refresh of t
   - sounds/
   - levels/
 
-However, if you modify the js/game/ or js/vendor/ javascript files, the unified versions need to be regenerated:
+However, if you modify the js/game/ or js/game/vendor/ javascript files, the unified versions need to be regenerated:
 
-    js/vendor.js        # the unified 3rd party vendor scripts (sizzle, animator, audio-fx, stats, state-machine)
-    js/game.js          # the unified general purpose game engine
+    js/vendor.js        # the unified 3rd party vendor scripts (stats, sizzle, animator, audio-fx, state-machine - in that order)
+    js/game.js          # the unified general purpose game engine (base, game, pubsub, dom, key, math - in that order)
 
-If you have the Ruby language available, Rake tasks can be used to auto generate these unified files:
+The unified files are a plain concatenation of the source files in the order shown above.
+(The previous Ruby/Rake tooling has been removed; a Node.js script will replace it.)
 
-    rake assets:create   # re-create unified javascript/css asset files on demand
-    rake assets:server   # run a simple rack server that automatically regenerates the unified files when the underlying source is modified
+Project documents (requirements, design, architecture) for the multiplayer work are in `docs/`.
 
 Attributions
 =============
