@@ -604,10 +604,11 @@ if ((item != ignore) && !item.player && !set_contains(checked, item)) { ... }
 ```javascript
 // src/client/js/coop/collision.js
 function skipPlayer(mover, ignore, p) {
-  if (!p.joined || p.spectating || p.exiting) return true;       // 判定対象外の状態
+  mover = mover || ignore;
+  if (!p.joined || p.spectating || p.exiting || p.x == null) return true; // 判定対象外の状態(x == null はマップ外。レベル開始時の配置前)
   if (p === ignore || p === mover) return true;                  // 自分自身(武器なら撃った本人)
   if (mover && mover.weapon && mover.type.player) return true;   // プレイヤーの武器は全プレイヤーをすり抜ける
-  if (mover && mover.player && overlapCbox(mover, p)) return true; // すでに重なっている相手とは衝突しない(離れられるようにする)
+  if (mover && mover.player && mover.x != null && overlapCbox(mover, p)) return true; // すでに重なっている相手とは衝突しない(離れられるようにする)。配置前の mover は比べない
   return false;
 }
 function overlapCbox(a, b) {   // 両者の現在位置 + cbox で比較する
@@ -616,6 +617,8 @@ function overlapCbox(a, b) {   // 両者の現在位置 + cbox で比較する
 }
 ```
 
+- **レベル開始時の配置**: `game.placePlayers(map)` が、観戦中でない参加者を一旦マップ外(`occupy(null, null)`、`x = null`)にしてから、スロット順に `findFreeSpot` で配置する。配置前のプレイヤーは前のレベルの座標を持つため、`skipPlayer` の「マップ外」条件で判定から外す
+- **プレイヤー同士の接触**: `game.onPlayerCollide` は相手がプレイヤーなら何もしない(冒頭で return する)。`Player` は `exit` メソッドを持つため、`entity.exit` の判定より前に除外しないと、プレイヤーにぶつかっただけで出口に入ったことになる
 - `overlap` は `Game.Math.overlap`(`src/client/js/game/math.js:27`)と同じ式を `collision.js` 内に持つ。Node.js のテストで読み込めるよう、ブラウザ専用の `Game` に依存しない(`docs/repository-structure.md` の依存ルール)
 - モンスターの武器(`weapon.type.monster`)とモンスターは、すべての操作可能なプレイヤーに当たる
 
@@ -655,7 +658,7 @@ function overlapCbox(a, b) {   // 両者の現在位置 + cbox で比較する
 - `onWeaponCollide` に分岐を追加する:
 
 ```javascript
-else if (weapon.type.player && entity.treasure && entity.type.shootable)
+else if (Coop.Collision.destroysTreasure(weapon, entity))   // weapon.type.player && entity.treasure && entity.type.shootable
   this.map.remove(entity);   // スコアは入らない。TREASURE_COLLECTED は発行しない
 ```
 

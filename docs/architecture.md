@@ -581,7 +581,8 @@ module.exports = [
 ### 既存コード(`src/client/js/gauntlet.js`)の扱い
 
 - DOM・Canvas・グローバルに強く依存しており、ユニットテストは書かない
-- 変更時は手動で「1人プレイが既存どおり動くこと」(PRD F1)を回帰確認する
+- 振る舞いの回帰は統合テスト `tests/integration/gauntlet.test.js` で検出する。本物の `gauntlet.js` を Node.js の `vm` で読み込み、DOM・Canvas・音はスタブ、レベルは合成したピクセルで動かす(`tests/helpers/gauntlet-vm.js`)。ブラウザを使わないため CI でも動く
+- 見た目・音・操作感は統合テストでは確かめられないため、変更時は手動でも「1人プレイが既存どおり動くこと」(PRD F1)を回帰確認する
 - 複雑なロジック(出口の二重処理の判定、衝突の除外条件など)は `src/client/js/coop/` に純粋関数として切り出してテスト可能にする、を原則とする
 - ESC キーの処理(`onbeforequit` の `confirm()`、`gauntlet.js:403-406`)は、オンライン時は画面内の確認表示に差し替える
 
@@ -617,6 +618,7 @@ module.exports = [
 |---|---|---|---|
 | `?perf=1` | `PERF` | 性能要件の測定(フレームレート・処理時間・エンコード時間・入力反映の遅延・`perf_ping`) | 追加 |
 | `?balance=1` | `BALANCE` | ゲームバランスのログ(機能設計書の KPI の測定手順) | 追加 |
+| `?players=N` | `PLAYERS` | 開始時に N 人(1〜4)を参加させる。2人目以降は空いているスロットに Warrior → Elf の順で入り、操作するコントローラーを持たない(その場に立っている)。複数プレイヤーの衝突・追跡・射撃の確認用 | 追加 |
 | `?relay=<url>` | (DEBUG ではなく `relay-url.js` が `URLSearchParams` で読む) | 中継サーバーの接続先の上書き(localhost のときだけ) | 追加 |
 | `?room=<CODE>` | (同上。`URLSearchParams`) | 招待URL(デバッグ用ではない) | 追加 |
 | `?level=` `?player=` `?nomonsters=1` `?nodamage=1` `?noautohurt=1` `?potions=` `?keys=` `?wall=` `?floor=` `?music=` `?grid=1` `?reset=1` `?heap=1` | 既存のまま | 既存のデバッグ用 | 既存 |

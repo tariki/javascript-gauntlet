@@ -26,13 +26,13 @@ Gauntlet = function() {
         DEATH:  { sx: 0, sy: 8, frames: 3, fpf: FPS/10, score: 500, health: 12, speed: 180/FPS, damage: 120/FPS, selfharm: 6/FPS,  canbeshot: false, canbehit: false, invisibility: false,                     travelling: 0.5*FPS, thinking: 0.5*FPS, generator: { health: 16, speed: 5.0*FPS, max: 10, score: 500, sx: 32, sy: 9 }, name: "death",  weapon: null                                                                                     }
       },
       TREASURE = {
-        HEALTH:  { sx: 0, sy: 9, frames: 1, fpf: FPS/10, score:  10, health:  50,   sound: 'potion' },
-        POISON:  { sx: 1, sy: 9, frames: 1, fpf: FPS/10, score:   0, damage:  50,   sound: 'potion' },
-        FOOD1:   { sx: 2, sy: 9, frames: 1, fpf: FPS/10, score:  10, health:  20,   sound: 'food'   },
-        FOOD2:   { sx: 3, sy: 9, frames: 1, fpf: FPS/10, score:  10, health:  30,   sound: 'food'   },
-        FOOD3:   { sx: 4, sy: 9, frames: 1, fpf: FPS/10, score:  10, health:  40,   sound: 'food'   },
+        HEALTH:  { sx: 0, sy: 9, frames: 1, fpf: FPS/10, score:  10, health:  50,   sound: 'potion', shootable: true },
+        POISON:  { sx: 1, sy: 9, frames: 1, fpf: FPS/10, score:   0, damage:  50,   sound: 'potion', shootable: true },
+        FOOD1:   { sx: 2, sy: 9, frames: 1, fpf: FPS/10, score:  10, health:  20,   sound: 'food',   shootable: true },
+        FOOD2:   { sx: 3, sy: 9, frames: 1, fpf: FPS/10, score:  10, health:  30,   sound: 'food',   shootable: true },
+        FOOD3:   { sx: 4, sy: 9, frames: 1, fpf: FPS/10, score:  10, health:  40,   sound: 'food',   shootable: true },
         KEY:     { sx: 5, sy: 9, frames: 1, fpf: FPS/10, score:  20, key:    true,  sound: 'key'    },
-        POTION:  { sx: 6, sy: 9, frames: 1, fpf: FPS/10, score:  50, potion: true,  sound: 'potion' },
+        POTION:  { sx: 6, sy: 9, frames: 1, fpf: FPS/10, score:  50, potion: true,  sound: 'potion', shootable: true },
         GOLD:    { sx: 7, sy: 9, frames: 3, fpf: FPS/10, score: 100,                sound: 'gold'   }
       },
       DOOR = {
@@ -114,7 +114,8 @@ Gauntlet = function() {
         WALL:       Game.qsNumber("wall"),
         FLOOR:      Game.qsNumber("floor"),
         MUSIC:      Game.qsValue("music"),
-        HEAP:       Game.qsBool("heap")
+        HEAP:       Game.qsBool("heap"),
+        PLAYERS:    Game.qsNumber("players") // number of players to join at start (extra players have no controller until input for them exists)
       };
 
   //---------------------------------------------------------------------------
@@ -329,6 +330,7 @@ Gauntlet = function() {
 
     run: function(runner) {
 
+      this.checkCoopConfig();
       StateMachine.create(cfg.state, this);
       Game.PubSub.enable(cfg.pubsub, this);
       Game.Key.map(cfg.keys, this);
@@ -337,7 +339,8 @@ Gauntlet = function() {
         this.runner      = runner;
         this.storage     = this.clean(Game.storage());
         this.images      = resources.images;
-        this.player      = new Player();
+        this.team        = { players: [ new Player(0), new Player(1), new Player(2), new Player(3) ], levelExiting: false, exitingSlot: null };
+        this.player      = this.team.players[0]; // the player controlled by the keyboard (chosen from the menu)
         this.viewport    = new Viewport();
         this.scoreboard  = new Scoreboard(cfg.levels[this.loadLevel()], this.loadHighScore(), this.loadHighWho());
         this.render      = new Render(resources.images);
@@ -363,8 +366,43 @@ Gauntlet = function() {
     },
 
     onstart: function(event, previous, current, type, nlevel) {
-      this.player.join(type);
+      this.joinPlayers(type);
       this.load(to.number(nlevel, this.loadLevel()));
+    },
+
+    joinPlayers: function(type) {
+      var n, p, players = this.team.players,
+          count = Game.Math.minmax(Math.floor(to.number(DEBUG.PLAYERS, 1)), 1, players.length);
+      for(n = 0 ; n < players.length ; n++) {
+        if (players[n].joined)
+          players[n].leave();
+        players[n].spectating = false;
+      }
+      this.player = players[PLAYERS.indexOf(type)];
+      this.player.join(type);
+      for(n = 0 ; (n < players.length) && (count > 1) ; n++) { // DEBUG: extra players (without a controller) fill the free slots in order
+        p = players[n];
+        if (!p.joined) {
+          p.join(PLAYERS[n]);
+          count--;
+        }
+      }
+    },
+
+    placePlayers: function(map) { // place everybody who is not spectating near the start, in slot order, without overlapping
+      var n, p, players = this.team.players;
+      this.team.levelExiting = false;
+      this.team.exitingSlot  = null;
+      for(n = 0 ; n < players.length ; n++) {
+        p = players[n];
+        if (p.joined && !p.spectating)
+          map.occupy(null, null, p); // off the map until placed (so the players placed first don't collide with old positions)
+      }
+      for(n = 0 ; n < players.length ; n++) {
+        p = players[n];
+        if (p.joined && !p.spectating)
+          p.startLevel(map, map.findFreeSpot(map.start.x, map.start.y, p));
+      }
     },
 
     onload: function(event, previous, current, nlevel) {
@@ -382,6 +420,7 @@ Gauntlet = function() {
 
     onplay: function(event, previous, current, map) {
       this.map = map;
+      this.placePlayers(map);
       this.saveLevel(map.nlevel);
       this.saveHighScore(); // a convenient place to save in-progress high scores without writing to local storage at 60fps
       publish(EVENT.START_LEVEL, map);
@@ -390,7 +429,7 @@ Gauntlet = function() {
     },
 
     onwin:  function(event, previous, current) { this.winlosefade(15000); this.saveLevel(8); },
-    onlose: function(event, previous, current) { this.winlosefade(10000); },
+    onlose: function(event, previous, current) { this.winlosefade(10000); this.sounds.onGameOver(); },
 
     winlosefade: function(duration) {
       var finish   = function()      { game.runner.canvas.fade(1);  game.finish(); },
@@ -410,8 +449,12 @@ Gauntlet = function() {
     },
 
     onfinish: function(event, previous, current) {
+      var n, players = this.team.players;
       this.saveHighScore();
-      this.player.leave();
+      for(n = 0 ; n < players.length ; n++) {
+        if (players[n].joined)
+          players[n].leave();
+      }
     },
 
     onenterhelp: function(event, previous, current, msg) { $('help').update(msg).show(); setTimeout(this.autoresume.bind(this), 4000); },
@@ -433,28 +476,65 @@ Gauntlet = function() {
     //-----------------------
 
     update: function(frame) {
+      var n, p, players;
       if (this.canUpdate) {
-        this.player.update(   frame, this.player, this.map, this.viewport);
-        this.map.update(      frame, this.player, this.map, this.viewport);
-        this.viewport.update( frame, this.player, this.map, this.viewport);
+        players = this.team.players;
+        for(n = 0 ; n < players.length ; n++) { // in slot order (if 2 players reach the exit in the same frame, the lower slot wins)
+          p = players[n];
+          if (p.joined)
+            p.update(frame, p, this.map, this.viewport);
+        }
+        this.map.update(      frame, this.player,         this.map, this.viewport); // (entities no longer use the player argument - monsters choose their own target)
+        this.viewport.update( frame, this.cameraTarget(), this.map, this.viewport);
       }
     },
 
     draw: function(ctx, frame) {
+      var n, p, players;
       if (this.canDraw) {
+        players = this.team.players;
         this.render.map(     ctx, frame, this.viewport, this.map);
         this.render.entities(ctx, frame, this.viewport, this.map.entities);
-        this.render.player(  ctx, frame, this.viewport, this.player);
-        this.scoreboard.refreshPlayer(this.player);
+        for(n = 0 ; n < players.length ; n++) {
+          p = players[n];
+          if (p.visible())
+            this.render.player(ctx, frame, this.viewport, p);
+          if (p.joined)
+            this.scoreboard.refreshPlayer(p);
+        }
       }
       this.debugHeap(frame);
+    },
+
+    cameraTarget: function() { // keyboard player, or (once they are spectating) the first player still on the map (shared camera is PRD F3)
+      var n, players = this.team.players;
+      if (this.player.visible())
+        return this.player;
+      for(n = 0 ; n < players.length ; n++) {
+        if (players[n].visible())
+          return players[n];
+      }
+      return this.player;
     },
 
     //------------------------
     // PUB/SUB EVENT HANDLING
     //------------------------
 
-    onPlayerDeath:  function()       { this.lose(); },
+    onPlayerDeath: function(player) {
+      // interim rule until team lives (PRD F4): a fallen player spectates while anybody else is still on the map,
+      // the last one stays lying on the map and the game is lost (same as the original single player game)
+      var n, p, players = this.team.players;
+      for(n = 0 ; n < players.length ; n++) {
+        p = players[n];
+        if ((p !== player) && p.visible() && !p.dead) {
+          player.spectate(this.map);
+          return;
+        }
+      }
+      this.lose();
+    },
+
     onPlayerNuke:   function(player) { this.map.nuke(this.viewport, player); },
     onFxFinished:   function(fx)     { this.map.remove(fx); },
 
@@ -503,6 +583,8 @@ Gauntlet = function() {
 
       if (weapon.type.player && (entity.monster || entity.generator))
         entity.hurt(weapon.type.damage, weapon);
+      else if (Coop.Collision.destroysTreasure(weapon, entity))
+        this.map.remove(entity); // food, poison and potions can be shot (no score)
       else if (weapon.type.monster && entity.player)
         entity.hurt(weapon.type.damage, weapon);
       else if (weapon.type.monster && entity.monster)
@@ -513,6 +595,8 @@ Gauntlet = function() {
     },
 
     onPlayerCollide: function(player, entity) {
+      if (entity.player) // bumped into another player - nothing happens (and Player.exit is a method, so dont mistake them for an exit below)
+        return;
       if (entity.monster || entity.generator)
         entity.hurt(player.type.damage, player);
       else if (entity.treasure)
@@ -558,9 +642,15 @@ Gauntlet = function() {
     loadHighWho:   function() { return this.storage[STORAGE.WHO];                     },
 
     saveHighScore: function() {
-      if (this.player.score > this.loadHighScore()) {
-        this.storage[STORAGE.SCORE] = this.player.score;
-        this.storage[STORAGE.WHO]   = this.player.type.name;
+      var n, p, best = null, players = this.team.players;
+      for(n = 0 ; n < players.length ; n++) {
+        p = players[n];
+        if (p.joined && (!best || (p.score > best.score)))
+          best = p;
+      }
+      if (best && (best.score > this.loadHighScore())) {
+        this.storage[STORAGE.SCORE] = best.score;
+        this.storage[STORAGE.WHO]   = best.type.name;
       }
     },
 
@@ -577,6 +667,14 @@ Gauntlet = function() {
         }
         this.lastmb = mb;
       }
+    },
+
+    checkCoopConfig: function() {
+      if ((typeof Coop === 'undefined') || !Coop.config || !Coop.Targeting || !Coop.Collision || !Coop.Spawn)
+        throw new Error("js/coop/*.js must be loaded before js/gauntlet.js (see index.html)");
+      var config = Coop.config;
+      if ((config.FPS !== FPS) || (config.TILE !== TILE) || (config.VIEWPORT.TW !== VIEWPORT.TW) || (config.VIEWPORT.TH !== VIEWPORT.TH))
+        console.error("Coop.config (FPS/TILE/VIEWPORT) does not match gauntlet.js constants");
     },
 
     clean: function(storage) {
@@ -615,7 +713,7 @@ Gauntlet = function() {
       var collision;
       this.tpos.x = entity.x + (isLeft(dir) ? -speed : isRight(dir) ? speed : 0);
       this.tpos.y = entity.y + (isUp(dir)   ? -speed : isDown(dir)  ? speed : 0);
-      collision = this.occupied(this.tpos.x + entity.cbox.x, this.tpos.y + entity.cbox.y, entity.cbox.w, entity.cbox.h, ignore || entity);
+      collision = this.occupied(this.tpos.x + entity.cbox.x, this.tpos.y + entity.cbox.y, entity.cbox.w, entity.cbox.h, ignore || entity, entity);
       if (!collision && !dryrun) {
         this.occupy(this.tpos.x, this.tpos.y, entity);
       }
@@ -670,6 +768,26 @@ Gauntlet = function() {
       return obj;
     },
 
+    unoccupy: function(obj) { // remove from collision cells but keep position (e.g. spectating player), safe to call twice
+      var c, max, cell;
+      for(c = 0, max = obj.cells.length ; c < max ; c++) {
+        cell = obj.cells[c];
+        if (set_contains(cell.occupied, obj)) // set_remove would remove the wrong item if obj was missing
+          set_remove(cell.occupied, obj);
+      }
+      set_clear(obj.cells); // otherwise occupy() at the same position would bail out early and never re-add obj to its cells
+    },
+
+    findFreeSpot: function(x, y, entity) { // nearest tile position (in pixels) where entity does not collide with anything
+      var self = this,
+          spot = Coop.Spawn.findFreeSpot(p2t(x), p2t(y), Coop.config.TEAM.SPAWN_SEARCH_RADIUS, function(tx, ty) {
+            if ((tx < 0) || (ty < 0) || (tx >= self.tw) || (ty >= self.th))
+              return false;
+            return !self.occupied(t2p(tx) + entity.cbox.x, t2p(ty) + entity.cbox.y, entity.cbox.w, entity.cbox.h, entity);
+          });
+      return { x: t2p(spot.tx), y: t2p(spot.ty) };
+    },
+
     overlappingCells: function(x, y, w, h) {
 
       var cells = _overlappingCells.getcells();
@@ -695,17 +813,22 @@ Gauntlet = function() {
 
     },
 
-    occupied: function(x, y, w, h, ignore) {
+    occupied: function(x, y, w, h, ignore, mover) {
 
       var cells   = this.overlappingCells(x, y, w, h),
           checked = _occupied.getchecked(), // avoid checking against the same item multiple times (if that item spans multiple cells)
-          cell, item,
+          players = game.team.players,
+          cell, item, p,
           c, nc = cells.length,
           i, ni;
 
       // have to check for any player FIRST, so even if player is near a wall or other monster he will still get hit (otherwise its possible to use monsters as semi-shields against other monsters)
-      if ((game.player != ignore) && overlapEntity(x, y, w, h, game.player))
-        return game.player;
+      // (which players can be hit by the mover is decided by Coop.Collision - e.g. player weapons pass through all players)
+      for(i = 0, ni = players.length ; i < ni ; i++) {
+        p = players[i];
+        if (!Coop.Collision.skipPlayer(mover, ignore, p) && overlapEntity(x, y, w, h, p))
+          return p;
+      }
 
       // now loop again checking for walls and other entities
       for(c = 0 ; c < nc ; c++) {
@@ -714,7 +837,7 @@ Gauntlet = function() {
           return true;
         for(i = 0, ni = cell.occupied.length ; i < ni ; i++) {
           item = cell.occupied[i];
-          if ((item != ignore) && !set_contains(checked, item)) {
+          if ((item != ignore) && !item.player && !set_contains(checked, item)) { // players were already checked above
             set_add(checked, item);
             if (overlapEntity(x, y, w, h, item))
               return item;
@@ -906,29 +1029,35 @@ Gauntlet = function() {
       if (this.thinking && --this.thinking)
         return;
 
+      // chase the nearest player that can be attacked, otherwise move away from the nearest visible one (PRD F1)
+      var players = game.team.players,
+          target  = Coop.Targeting.nearestActive(players, this.x, this.y) || Coop.Targeting.nearestVisible(players, this.x, this.y);
+      if (!target)
+        return; // everybody is spectating (the game is about to be lost)
+
       // am i going towards a live player, or AWAY from a dead one, if away, my speed should be slow (the player is dead, I'm no longer interested in him)
-      var away  = !player.active(),
+      var away  = !target.active(),
           speed = away ? 1 : this.type.speed;
 
       // let travelling monsters travel
       if (this.travelling > 0)
-        return this.step(map, player, this.dir, speed, countdown(this.travelling), !away);
+        return this.step(map, target, this.dir, speed, countdown(this.travelling), !away);
 
       // otherwise find a new direction
       var dirs, n, max;
-      dirs = PREFERRED_DIRECTIONS[this.directionTo(player, away)];
+      dirs = PREFERRED_DIRECTIONS[this.directionTo(target, away)];
       for(n = 0, max = dirs.length ; n < max ; n++) {
-        if (this.step(map, player, dirs[n], speed, n < 2 ? 0 : this.type.travelling * (n-2), !away))
+        if (this.step(map, target, dirs[n], speed, n < 2 ? 0 : this.type.travelling * (n-2), !away))
           return;
       }
 
     },
 
-    step: function(map, player, dir, speed, travelling, allowfire) {
+    step: function(map, target, dir, speed, travelling, allowfire) {
       var collision = map.trymove(this, dir, speed);
       if (!collision) {
         this.dir = dir;
-        if (allowfire && this.type.weapon && this.fire(map, player)) {
+        if (allowfire && this.type.weapon && this.fire(map, target)) {
           this.thinking   = this.type.thinking;
           this.travelling = 0;
         }
@@ -945,19 +1074,19 @@ Gauntlet = function() {
 
       // if we couldn't move in that direction at full speed, try a baby step before giving up
       if (speed > 1)
-        return this.step(map, player, dir, 1, travelling, allowfire);
+        return this.step(map, target, dir, 1, travelling, allowfire);
 
       this.thinking   = this.type.thinking;
       this.travelling = 0;
       return false;
     },
 
-    fire: function(map, player) {
+    fire: function(map, target) {
       var dx, dy, dd;
       if (this.type.weapon) {
         if (!this.reloading) {
-          dx = Math.abs(p2t(this.x) - p2t(player.x));
-          dy = Math.abs(p2t(this.y) - p2t(player.y));
+          dx = Math.abs(p2t(this.x) - p2t(target.x));
+          dy = Math.abs(p2t(this.y) - p2t(target.y));
           dd = Math.abs(dx-dy);
           if (((dx < 2) && isVertical(this.dir))   ||
               ((dy < 2) && isHorizontal(this.dir)) ||
@@ -1204,45 +1333,58 @@ Gauntlet = function() {
 
   var Player = Class.create({
 
-    initialize: function() {
-      subscribe(EVENT.START_LEVEL, this.onStartLevel.bind(this));
-
-      this.canvas = Game.createCanvas(STILE + 2*FX.PLAYER_GLOW.border, STILE + 2*FX.PLAYER_GLOW.border);
-      this.ctx    = this.canvas.getContext('2d');
-      this.cells  = []; // entities track which cells they currently occupy
+    initialize: function(slot) {
+      this.slot       = slot; // 0-3, matches the index in game.team.players (and the character in PLAYERS)
+      this.joined     = false;
+      this.spectating = false;
+      this.x          = null; // not on the map until placed at the start of a level
+      this.y          = null;
+      this.canvas     = Game.createCanvas(STILE + 2*FX.PLAYER_GLOW.border, STILE + 2*FX.PLAYER_GLOW.border);
+      this.ctx        = this.canvas.getContext('2d');
+      this.cells      = []; // entities track which cells they currently occupy
     },
 
     player: true,
     cbox:   CBOX.PLAYER,
 
-    active: function() { return !this.dead && !this.exiting; },
+    active:  function() { return this.joined && !this.dead && !this.exiting; },
+    visible: function() { return this.joined && !this.spectating;            }, // on the map (alive, exiting, or the last player lying dead)
 
     join: function(type) {
-      this.type      = type;
-      this.dead      = false;
-      this.exiting   = false;
-      this.firing    = false;
-      this.moving    = {};
-      this.reloading = 0;
-      this.hurting   = 0;
-      this.healing   = 0;
-      this.keys      = DEBUG.KEYS    || 0;
-      this.potions   = DEBUG.POTIONS || 0;
-      this.score     = 0;
-      this.dir       = Game.Math.randomInt(0, 7);
-      this.health    = type.health;
+      this.type       = type;
+      this.joined     = true;
+      this.spectating = false;
+      this.dead       = false;
+      this.exiting    = false;
+      this.firing     = false;
+      this.moving     = {};
+      this.reloading  = 0;
+      this.hurting    = 0;
+      this.healing    = 0;
+      this.keys       = DEBUG.KEYS    || 0;
+      this.potions    = DEBUG.POTIONS || 0;
+      this.score      = 0;
+      this.dir        = Game.Math.randomInt(0, 7);
+      this.health     = type.health;
       publish(EVENT.PLAYER_JOIN, this);
     },
 
     leave: function() {
+      this.joined = false;
       publish(EVENT.PLAYER_LEAVE, this);
     },
 
-    onStartLevel: function(map) {
-      map.occupy(map.start.x, map.start.y, this);
+    startLevel: function(map, pos) { // called by game.placePlayers (in slot order) at the start of each level
+      map.occupy(pos.x, pos.y, this);
       this.keys    = DEBUG.KEYS || 0;
       this.dead    = false;
       this.exiting = false;
+    },
+
+    spectate: function(map) { // fallen while other players are still playing - keep position, but stop colliding
+      this.dead       = true;
+      this.spectating = true;
+      map.unoccupy(this);
     },
 
     update: function(frame, player, map, viewport) {
@@ -1301,7 +1443,9 @@ Gauntlet = function() {
     },
 
     exit: function(exit) {
-      if (!this.exiting) {
+      if (!this.exiting && !game.team.levelExiting) { // only the first player to reach an exit takes the team to the next level
+        game.team.levelExiting = true;               // (set before publishing PLAYER_EXITING so that nobody else can exit this level)
+        game.team.exitingSlot  = this.slot;
         this.health  = this.health + (this.health < this.type.health ? 100 : 0);
         this.exiting = { max: exit.type.speed, count: exit.type.speed, fpf: exit.type.fpf, dx: (exit.x - this.x), dy: (exit.y - this.y) };
         publish(EVENT.PLAYER_EXITING, this, exit);
@@ -1371,7 +1515,7 @@ Gauntlet = function() {
     },
 
     nuke: function() {
-      if (this.potions) {
+      if (this.potions && this.joined && !this.dead) { // the keyboard player may be spectating while the others play on
         this.potions--;
         publish(EVENT.PLAYER_NUKE, this);
       }
@@ -1737,7 +1881,6 @@ Gauntlet = function() {
       subscribe(EVENT.MONSTER_DEATH,      this.onMonsterDeath.bind(this));
       subscribe(EVENT.GENERATOR_DEATH,    this.onGeneratorDeath.bind(this));
       subscribe(EVENT.HIGH_SCORE,         this.onHighScore.bind(this));
-      subscribe(EVENT.PLAYER_DEATH,       this.onPlayerDeath.bind(this));
     },
 
     onStartLevel:        function(map)               { this.playGameMusic(this.sounds[DEBUG.MUSIC || map.level.music]); this.nlevel = map.nlevel;             },
@@ -1749,7 +1892,7 @@ Gauntlet = function() {
     onGeneratorDeath:    function(generator, by)     { this.play(this.sounds.generatordeath);                                                                 },
     onHighScore:         function(player)            { this.play(this.sounds.highscore);                                                                      },
     onPlayerNuke:        function(player)            { this.play(this.sounds.nuke);                                                                           },
-    onPlayerDeath:       function(player)            { this.stopAllMusic(); this.play(this.sounds.gameover); },
+    onGameOver:          function()                  { this.stopAllMusic(); this.play(this.sounds.gameover); }, // called by game.onlose (not on every PLAYER_DEATH, other players may still be playing)
 
     onPlayerExiting: function(player, exit) {
       this.play(this.sounds.exitlevel);
