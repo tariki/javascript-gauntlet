@@ -303,7 +303,7 @@ tests/
 - `"type": "module"` を **入れない**。入れると `.js` が ES Modules として読まれ、本プロジェクトのモジュール形式(`require` / `module.exports`)が動かなくなる
 - `engines.node` は `>=24`(`docs/architecture.md` の依存関係管理)
 - `private: true` にする(npm に公開しない)
-- npm scripts の一覧は `docs/development-guidelines.md` の「npm スクリプト」を正とする(`test` / `test:coverage` / `lint` / `start` / `relay` / `relay:slow` / `build:assets`)
+- npm scripts の一覧は `docs/development-guidelines.md` の「npm スクリプト」を正とする(`test` / `test:coverage` / `lint` / `start` / `relay` / `relay:slow` / `build:assets`。`start` / `relay` / `relay:slow` は中継サーバーの実装時に追加する)
 
 ## 命名規則
 
@@ -402,9 +402,8 @@ config.js / protocol.js  ←── src/server/ からも参照
 
 ### .devcontainer/
 
-- 現在の `devcontainer.json`: Node.js LTS、Claude Code、ポート転送 8000(ゲーム)
+- 現在の `devcontainer.json`: Node.js LTS、Claude Code、ポート転送 8000(ゲーム)、作成時の `postCreateCommand`(`python3` パッケージのインストールと `npm ci`。元イメージには `python3-minimal` しかなく `http.server` が使えないため)
 - [変更予定] ポート転送に 8787(中継サーバー)を追加する(中継サーバーの実装時)
-- [変更予定] `package.json` を追加したら `postCreateCommand: "npm ci"` を設定する
 
 ## 除外設定
 

@@ -468,19 +468,19 @@ it('works', ...);
 
 ### 必要なツール
 
-現在の devcontainer(`.devcontainer/devcontainer.json`)は、元イメージ `base:bookworm`、Node.js LTS(feature)、Claude Code(feature)、ポート 8000 の転送を定義している。作成時の `npm ci`(`postCreateCommand`)とポート 8787 の転送は **導入予定**(`package.json` の追加時・中継サーバーの実装時に足す。`docs/repository-structure.md` の「.devcontainer/」節)。
+現在の devcontainer(`.devcontainer/devcontainer.json`)は、元イメージ `base:bookworm`、Node.js LTS(feature)、Claude Code(feature)、ポート 8000 の転送を定義している。作成時(`postCreateCommand`)に `python3` パッケージのインストールと `npm ci` を行う。ポート 8787 の転送は **導入予定**(中継サーバーの実装時に足す。`docs/repository-structure.md` の「.devcontainer/」節)。
 
 | ツール | バージョン | 用途 | 現状 |
 |--------|-----------|------|------|
-| Node.js / npm | LTS(v24 以上) | 中継サーバー・テスト・Lint・結合スクリプト | devcontainer に導入済み(feature `node:1`、`lts`)。`package.json` は未作成 |
-| Python 3 | 3.x | 開発用の静的ファイル配信 | 元イメージ `base:bookworm` に同梱(確認済み)。追加インストール不要 |
+| Node.js / npm | LTS(v24 以上) | 中継サーバー・テスト・Lint・結合スクリプト | devcontainer に導入済み(feature `node:1`、`lts`)。v26 で動作確認済み |
+| Python 3 | 3.x | 開発用の静的ファイル配信 | 元イメージ `base:bookworm` には `python3-minimal` しかなく `http.server` が使えないため、devcontainer の作成時に `python3` パッケージを入れる(`postCreateCommand`) |
 | ブラウザ | 最新版 Chrome 推奨 | 動作確認(遅延の再現は開発者ツールではなく中継サーバーの `LATENCY_MS` を使う) | ホスト側 |
 
 ### セットアップ手順
 
 ```bash
 # 1. devcontainer で開く(VS Code: "Reopen in Container")
-#    (導入予定)作成時に npm ci が実行される。それまでは手動で npm ci を実行する
+#    作成時に python3 のインストールと npm ci が実行される
 
 # 2. ゲームを起動(ポート 8000)
 python3 -m http.server 8000 --directory src/client
@@ -505,7 +505,8 @@ npm run lint
 | `npm run relay:slow` | `LATENCY_MS=75 node src/server/relay.js`(往復遅延を約150ms 増やす。テストプレイ用。環境変数の書き方は Linux / macOS のシェル(devcontainer を含む)を前提とし、Windows のコマンドプロンプトでは動かない) |
 | `npm run build:assets` | `node scripts/build-assets.js`(`--check` を付けると書き込まずに比較だけ行い、生成物が古ければ失敗する) |
 
-- `test:coverage` の除外パターンの波括弧(`{input-manager,...}`)は Node.js のグロブで展開される想定。`package.json` を追加したときに、除外が効いていること(除外したファイルがカバレッジ表に出ないこと)を一度確認する。効かなければ `--test-coverage-exclude` をファイルごとに並べる
+- `test:coverage` の除外パターンの波括弧(`{input-manager,...}`)は Node.js のグロブで展開される(Node.js v26 で、除外したファイルがカバレッジ表に出ないことを確認済み)
+- `start` / `relay` / `relay:slow` は中継サーバー(`src/server/relay.js`)の実装時に `package.json` へ追加する(現在は未定義)
 
 ### よく使うコマンド
 

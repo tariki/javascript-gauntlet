@@ -7,8 +7,8 @@
   - 既存コード(`src/client/js/gauntlet.js`、`src/client/js/game/`): ES5。周囲の書き方に合わせ、`class` やアロー関数を混ぜない
   - 新規コード(`src/client/js/coop/`、`src/server/`、`scripts/`、`tests/`): ES2017(`class` / `const` / `async` など)。ES Modules は使わない(`docs/architecture.md` のモジュール形式)
 - 実行環境: ブラウザのみ(100%クライアントサイド)。任意の静的Webサーバーで動作する
-- パッケージマネージャー: 現時点ではなし(サードパーティライブラリは`src/client/js/game/vendor/`に同梱)。開発・中継サーバー用に npm を導入予定(`docs/architecture.md`)
-- テスト: 現時点では自動テストなし(ブラウザでの動作確認)。`node:test` を導入予定
+- パッケージマネージャー: npm(開発用の依存のみ。`package.json` / `package-lock.json`)。ブラウザ用のサードパーティライブラリは npm で入れず `src/client/js/game/vendor/` に同梱する(`docs/architecture.md`)
+- テスト: `node:test`(`npm test`)と ESLint(`npm run lint`)。ゲーム本体はブラウザでの動作確認
 
 詳細な技術選定・ディレクトリ構成は `docs/architecture.md` と `docs/repository-structure.md` を参照。
 
@@ -30,7 +30,7 @@ python3 -m http.server 8000 --directory src/client
 ```
 
 - `src/client/js/game/` や `src/client/js/game/vendor/` を変更した場合、`js/game.js` / `js/vendor.js` の再生成が必要
-- 再生成は `scripts/build-assets.js`(導入予定)で行う。それまでは以下の順序で単純に連結する(旧 `Rakefile` の定義。Ruby/Rake 環境は削除済み)
+- 再生成は `npm run build:assets`(`scripts/build-assets.js`)で行う。以下の順序で単純に連結する(旧 `Rakefile` の定義)。再生成忘れは `npm test` で検出される
   - `vendor.js`: stats.js → sizzle.js → animator.js → audio-fx.js → state-machine.js
   - `game.js`: base.js → game.js → pubsub.js → dom.js → key.js → math.js
 - `js/game.js` / `js/vendor.js` は生成物のため直接編集しない
