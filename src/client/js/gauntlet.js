@@ -93,7 +93,12 @@ Gauntlet = function() {
         MONSTER_COLLIDE:    17,
         WEAPON_COLLIDE:     18,
         FX_FINISHED:        19,
-        HIGH_SCORE:         20
+        HIGH_SCORE:         20,
+        SCORE_CHANGED:      21, // team rules (PRD F4)
+        EXTRA_LIFE:         22,
+        PLAYER_RESPAWN:     23,
+        PLAYER_SPECTATE:    24,
+        GAME_OVER:          25
       },
       STORAGE = {
         VERSION: "gauntlet.version",
@@ -115,7 +120,8 @@ Gauntlet = function() {
         FLOOR:      Game.qsNumber("floor"),
         MUSIC:      Game.qsValue("music"),
         HEAP:       Game.qsBool("heap"),
-        PLAYERS:    Game.qsNumber("players") // number of players to join at start (extra players have no controller until input for them exists)
+        PLAYERS:    Game.qsNumber("players"), // number of players to join at start (extra players have no controller until input for them exists)
+        LIVES:      Game.qsNumber("lives")    // team lives at the start of the game (default 5, 0-9)
       };
 
   //---------------------------------------------------------------------------
@@ -182,7 +188,9 @@ Gauntlet = function() {
       { event: EVENT.PLAYER_EXITING,     action: function(player, exit)      { this.onPlayerExiting(player, exit);         } },
       { event: EVENT.PLAYER_EXIT,        action: function(player)            { this.onPlayerExit(player);                  } },
       { event: EVENT.FX_FINISHED,        action: function(fx)                { this.onFxFinished(fx);                      } },
-      { event: EVENT.PLAYER_DEATH,       action: function(player)            { this.onPlayerDeath(player);                 } }
+      { event: EVENT.PLAYER_DEATH,       action: function(player)            { this.onPlayerDeath(player);                 } },
+      { event: EVENT.SCORE_CHANGED,      action: function(player)            { this.teamRules.onScoreChanged(player);      } },
+      { event: EVENT.GAME_OVER,          action: function()                  { this.lose();                                } }
     ],
 
     images: [
@@ -328,7 +336,8 @@ Gauntlet = function() {
         this.runner      = runner;
         this.storage     = this.clean(Game.storage());
         this.images      = resources.images;
-        this.team        = { players: [ new Player(0), new Player(1), new Player(2), new Player(3) ], levelExiting: false, exitingSlot: null };
+        this.team        = { players: [ new Player(0), new Player(1), new Player(2), new Player(3) ], lives: 0, over: false, levelExiting: false, exitingSlot: null }; // (lives and over are set by teamRules.reset in onstart)
+        this.teamRules   = this.createTeamRules();
         this.input       = this.createInput();
         this.pendingJoins = []; // controllers that asked to join while joining was on hold (e.g. during the exit animation)
         this.viewport    = new Viewport();
@@ -343,6 +352,18 @@ Gauntlet = function() {
     //---------------------------
     // STATE MACHINE TRANSITIONS
     //---------------------------
+
+    createTeamRules: function() {
+      var self = this;
+      return new Coop.TeamRules(this.team, {
+        isPlaying:     function()       { return self.is('playing'); },
+        publish:       function(name)   { var args = [].slice.call(arguments, 1); publish.apply(null, [EVENT[name]].concat(args)); },
+        spawnPosition: function(player) { // near the players who are still playing (same as joining a game in progress)
+          var origin = Coop.Join.joinOrigin(self.team.players) || self.map.start;
+          return self.map.findFreeSpot(origin.x, origin.y, player);
+        }
+      });
+    },
 
     createInput: function() {
       var self  = this,
@@ -371,6 +392,7 @@ Gauntlet = function() {
 
     onstart: function(event, previous, current, type, nlevel, controller) {
       set_clear(this.pendingJoins);
+      this.teamRules.reset(DEBUG.LIVES); // 5 team lives (PRD F4)
       this.joinPlayers(type, controller || this.input.keyboard.P1); // keyboard P1 only when started with the 1-4 keys
       this.load(to.number(nlevel, this.loadLevel()));
     },
@@ -454,6 +476,8 @@ Gauntlet = function() {
       this.team.exitingSlot  = null;
       for(n = 0 ; n < players.length ; n++) {
         p = players[n];
+        if (p.joined)
+          p.keys = DEBUG.KEYS || 0; // keys are reset for everybody (spectators too)
         if (p.joined && !p.spectating)
           map.occupy(null, null, p); // off the map until placed (so the players placed first don't collide with old positions)
       }
@@ -544,6 +568,7 @@ Gauntlet = function() {
         players = this.team.players;
         if (this.is('playing')) {
           this.joinPending();
+          this.teamRules.update(); // spectators come back when the team has lives again (PRD F4)
           this.applyInputs();
         }
         for(n = 0 ; n < players.length ; n++) { // in slot order (if 2 players reach the exit in the same frame, the lower slot wins)
@@ -593,17 +618,7 @@ Gauntlet = function() {
     //------------------------
 
     onPlayerDeath: function(player) {
-      // interim rule until team lives (PRD F4): a fallen player spectates while anybody else is still on the map,
-      // the last one stays lying on the map and the game is lost (same as the original single player game)
-      var n, p, players = this.team.players;
-      for(n = 0 ; n < players.length ; n++) {
-        p = players[n];
-        if ((p !== player) && p.visible() && !p.dead) {
-          player.spectate(this.map);
-          return;
-        }
-      }
-      this.lose();
+      this.teamRules.onPlayerDeath(player); // respawn on the spot if the team has lives left, otherwise spectate (GAME_OVER once everybody spectates)
     },
 
     onPlayerNuke:   function(player) { this.map.nuke(this.viewport, player); },
@@ -618,7 +633,11 @@ Gauntlet = function() {
     },
 
     onPlayerExiting: function(player, exit) {
-      player.addscore(this.map.level.score);
+      if (this.map.last)
+        this.teamRules.onWin(); // (first, so that nothing changes from now on - not even an extra life from the final bonus)
+      else
+        this.teamRules.onPlayerExiting(player); // everybody else waits (frozen, invulnerable) until the next level
+      player.addscore(this.map.level.score); // only the player who reached the exit gets the bonus
       if (this.map.last)
         this.win();
     },
@@ -679,7 +698,7 @@ Gauntlet = function() {
     },
 
     onMonsterCollide: function(monster, entity) {
-      if (entity.player) {
+      if (entity.player && entity.vulnerable()) { // (no selfharm against invulnerable or waiting players - cant use them to kill monsters)
         entity.hurt(monster.type.damage, monster);
         if (monster.type.selfharm)
           monster.hurt(monster.type.selfharm, monster);
@@ -741,7 +760,7 @@ Gauntlet = function() {
     },
 
     checkCoopConfig: function() {
-      if ((typeof Coop === 'undefined') || !Coop.config || !Coop.Targeting || !Coop.Collision || !Coop.Camera || !Coop.Spawn || !Coop.InputState || !Coop.Join || !Coop.InputManager)
+      if ((typeof Coop === 'undefined') || !Coop.config || !Coop.TeamRules || !Coop.Targeting || !Coop.Collision || !Coop.Camera || !Coop.Spawn || !Coop.InputState || !Coop.Join || !Coop.InputManager)
         throw new Error("js/coop/*.js must be loaded before js/gauntlet.js (see index.html)");
       var config = Coop.config;
       if ((config.FPS !== FPS) || (config.TILE !== TILE) || (config.VIEWPORT.TW !== VIEWPORT.TW) || (config.VIEWPORT.TH !== VIEWPORT.TH))
@@ -1418,7 +1437,8 @@ Gauntlet = function() {
     player: true,
     cbox:   CBOX.PLAYER,
 
-    active:  function() { return this.joined && !this.dead && !this.exiting; },
+    active:     function() { return this.joined && !this.dead && !this.exiting && !this.frozen; },
+    vulnerable: function() { return this.active() && !this.invulnerableFrames;                  }, // invulnerable for 2 seconds after respawning
     visible: function() { return this.joined && !this.spectating;            }, // on the map (alive, exiting, or the last player lying dead)
 
     join: function(type, controller) {
@@ -1430,6 +1450,9 @@ Gauntlet = function() {
       this.spectating = false;
       this.dead       = false;
       this.exiting    = false;
+      this.frozen     = false; // waiting while another player is exiting the level (or after winning)
+      this.invulnerableFrames = 0;
+      this.nextExtraLifeAt    = Coop.config.TEAM.EXTRA_LIFE_SCORE;
       this.firing     = false;
       this.moving     = {};
       this.reloading  = 0;
@@ -1450,15 +1473,26 @@ Gauntlet = function() {
 
     startLevel: function(map, pos) { // called by game.placePlayers (in slot order) at the start of each level
       map.occupy(pos.x, pos.y, this);
-      this.keys    = DEBUG.KEYS || 0;
       this.dead    = false;
       this.exiting = false;
+      this.frozen  = false;
+      this.invulnerableFrames = 0;
     },
 
-    spectate: function(map) { // fallen while other players are still playing - keep position, but stop colliding
+    respawn: function(x, y) { // called by Coop.TeamRules (team lives) - keys, potions and score are kept
+      this.dead       = false;
+      this.spectating = false;
+      this.frozen     = false;
+      this.health     = this.type.health;
+      this.hurting    = 0;
+      this.invulnerableFrames = Coop.config.TEAM.RESPAWN_INVULNERABLE_FRAMES;
+      game.map.occupy(x, y, this); // (always - a spectator has no cells, see Map.unoccupy)
+    },
+
+    spectate: function() { // called by Coop.TeamRules when the team has no lives left - keep position, but stop colliding
       this.dead       = true;
       this.spectating = true;
-      map.unoccupy(this);
+      game.map.unoccupy(this);
     },
 
     update: function(frame, player, map, viewport) {
@@ -1472,6 +1506,13 @@ Gauntlet = function() {
         return;
       }
 
+      if (this.frozen) { // waiting for another player to exit the level (the hurt/heal glow still fades)
+        this.hurting = countdown(this.hurting);
+        this.healing = countdown(this.healing);
+        return;
+      }
+
+      this.invulnerableFrames = countdown(this.invulnerableFrames);
       this.autohurt(frame);
 
       this.hurting   = countdown(this.hurting);
@@ -1536,6 +1577,12 @@ Gauntlet = function() {
     },
 
     applyInput: function(input, nukeReleased) { // input is a PlayerInput from Coop.InputManager
+      if (this.dead || this.frozen) { // spectating, or waiting for another player to exit - dont even turn around
+        this.moving.up = this.moving.down = this.moving.left = this.moving.right = false;
+        this.setDir();
+        this.firing = false;
+        return;
+      }
       this.moving.up    = input.up;
       this.moving.down  = input.down;
       this.moving.left  = input.left;
@@ -1573,7 +1620,10 @@ Gauntlet = function() {
         this.moving.dir = null; // no moving.dir, but still facing this.dir
     },
 
-    addscore: function(n) { this.score = this.score + (n||0); },
+    addscore: function(n) {
+      this.score = this.score + (n||0);
+      publish(EVENT.SCORE_CHANGED, this); // (team rules: an extra team life every 10,000 points)
+    },
 
     heal: function(health) {
       this.health  = this.health + health;
@@ -1582,7 +1632,7 @@ Gauntlet = function() {
     },
 
     hurt: function(damage, by, automatic) {
-      if (this.active() && !DEBUG.NODAMAGE) {
+      if (this.vulnerable() && !DEBUG.NODAMAGE) { // (monsters, weapons, poison and the automatic health loss)
         damage = automatic ? damage : damage/this.type.armor;
         this.health = Math.max(0, this.health - damage);
         if (!automatic) {
@@ -1609,13 +1659,15 @@ Gauntlet = function() {
     },
 
     nuke: function() {
-      if (this.potions && this.joined && !this.dead) { // the keyboard player may be spectating while the others play on
+      if (this.potions && this.joined && !this.dead && !this.frozen) { // not while spectating, or waiting for another player to exit
         this.potions--;
         publish(EVENT.PLAYER_NUKE, this);
       }
     },
 
     onrender: function(frame) {
+      if (this.invulnerableFrames && (Math.floor(this.invulnerableFrames / 4) % 2)) // flash while invulnerable after respawning
+        return false;
       if (this.dead)
         this.frame = 32;
       else if (this.exiting)
