@@ -415,7 +415,7 @@ it('works', ...);
 
 ### 手動回帰チェック(src/client/js/gauntlet.js を変更したとき)
 
-`python3 -m http.server 8000 --directory src/client` で起動し、ブラウザで以下を確認する:
+`npm run dev` で起動し、ブラウザで以下を確認する(キャッシュさせない開発サーバーを使う。古い JS が使われていないかは、Console で `Gauntlet.toString().includes('<今回追加した関数名>')` を実行して確かめられる):
 
 - [ ] メニューで 1〜4 キーを押すと各キャラクターで1人プレイが始まる
 - [ ] 移動・射撃・ポーション(Enter)・鍵で扉を開ける・宝を取る、が既存どおり動く
@@ -474,7 +474,7 @@ it('works', ...);
 | ツール | バージョン | 用途 | 現状 |
 |--------|-----------|------|------|
 | Node.js / npm | LTS(v24 以上) | 中継サーバー・テスト・Lint・結合スクリプト | devcontainer に導入済み(feature `node:1`、`lts`)。v26 で動作確認済み |
-| Python 3 | 3.x | 開発用の静的ファイル配信 | 元イメージ `base:bookworm` には `python3-minimal` しかなく `http.server` が使えないため、devcontainer の作成時に `python3` パッケージを入れる(`postCreateCommand`) |
+| Python 3 | 3.x | 静的ファイル配信の代替(`python3 -m http.server`。通常は `npm run dev` を使う) | 元イメージ `base:bookworm` には `python3-minimal` しかなく `http.server` が使えないため、devcontainer の作成時に `python3` パッケージを入れる(`postCreateCommand`) |
 | ブラウザ | 最新版 Chrome 推奨 | 動作確認(遅延の再現は開発者ツールではなく中継サーバーの `LATENCY_MS` を使う) | ホスト側 |
 
 ### セットアップ手順
@@ -483,8 +483,8 @@ it('works', ...);
 # 1. devcontainer で開く(VS Code: "Reopen in Container")
 #    作成時に python3 のインストールと npm ci が実行される
 
-# 2. ゲームを起動(ポート 8000)
-python3 -m http.server 8000 --directory src/client
+# 2. ゲームを起動(ポート 8000。ブラウザにキャッシュさせない)
+npm run dev
 # → http://localhost:8000/ を開く
 
 # 3. 中継サーバーを起動(フェーズ2以降、ポート 8787。転送設定は導入予定)
@@ -502,6 +502,7 @@ npm run lint
 | `npm test` | `node --test "tests/**/*.test.js"` |
 | `npm run test:coverage` | `node --test --experimental-test-coverage --test-coverage-lines=80 --test-coverage-include="src/client/js/coop/**" --test-coverage-include="src/server/**" --test-coverage-exclude="tests/**" --test-coverage-exclude="src/client/js/coop/{input-manager,host-session,guest-session,lobby-view,relay-url}.js" "tests/**/*.test.js"`(行カバレッジが80%未満なら失敗する。`docs/architecture.md` のテスト戦略) |
 | `npm run lint` | `eslint .`(対象と対象外は `eslint.config.js` の `ignores` で決める。`eslint.config.js` 自身も検査する) |
+| `npm run dev` | `node scripts/dev-server.js`(ゲームの開発サーバー。`src/client/` をポート 8000 で配信し、すべての応答に `Cache-Control: no-store` を付ける。`--port N` でポートを変えられる) |
 | `npm start` / `npm run relay` | `node src/server/relay.js` |
 | `npm run relay:slow` | `LATENCY_MS=75 node src/server/relay.js`(往復遅延を約150ms 増やす。テストプレイ用。環境変数の書き方は Linux / macOS のシェル(devcontainer を含む)を前提とし、Windows のコマンドプロンプトでは動かない) |
 | `npm run build:assets` | `node scripts/build-assets.js`(`--check` を付けると書き込まずに比較だけ行い、生成物が古ければ失敗する) |

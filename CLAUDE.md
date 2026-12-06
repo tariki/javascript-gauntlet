@@ -26,8 +26,10 @@
 
 ```bash
 # 開発サーバー起動(devcontainerでは8000番ポートを転送済み)
-python3 -m http.server 8000 --directory src/client
+npm run dev
 ```
+
+- `npm run dev`(`scripts/dev-server.js`)は `src/client/` を配信し、すべての応答に `Cache-Control: no-store` を付ける。`<script>` の `?v=` は `PROTOCOL_VERSION` を上げるまで変えないため、キャッシュする静的サーバー(`python3 -m http.server` など)では書き換えた JS が反映されないことがある
 
 - `src/client/js/game/` や `src/client/js/game/vendor/` を変更した場合、`js/game.js` / `js/vendor.js` の再生成が必要
 - 再生成は `npm run build:assets`(`scripts/build-assets.js`)で行う。以下の順序で単純に連結する(旧 `Rakefile` の定義)。再生成忘れは `npm test` で検出される

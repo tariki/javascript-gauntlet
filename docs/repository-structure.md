@@ -57,7 +57,7 @@ javascript-gauntlet/
 **ルール**:
 - `src/client/` の中のファイルは、`src/client/` の外を参照してはならない(配信されないため)
 - `src/client/` の中だけで完結する相対パスを使う(既存の `css/gauntlet.css` → `../images/mute.png` のように、`src/client/` 内に収まる `../` はよい)
-- 開発時の配信: `python3 -m http.server 8000 --directory src/client`
+- 開発時の配信: `npm run dev`(`scripts/dev-server.js`。ブラウザにキャッシュさせない)
 - 本番の配信: `src/client/` を静的ホスティングに公開する(`docs/architecture.md` のデプロイ構成)
 
 ### src/client/js/coop/(マルチプレイ・オンライン用モジュール)
@@ -226,7 +226,8 @@ tests/
 │   │   ├── message-router.test.js
 │   │   └── rate-limiter.test.js
 │   └── scripts/
-│       └── build-assets.test.js   # 結合結果が、コミットされている js/game.js / js/vendor.js と一致することを検査
+│       ├── build-assets.test.js   # 結合結果が、コミットされている js/game.js / js/vendor.js と一致することを検査
+│       └── dev-server.test.js     # 開発サーバーの配信・キャッシュ禁止・src/client/ の外を返さないことを検査
 ├── integration/
 │   ├── relay.test.js          # createRelayServer で中継サーバーを起動し、クライアントで接続するシナリオ(relay.js はここで検証する)
 │   └── gauntlet.test.js       # 本物の gauntlet.js を vm で動かし、複数プレイヤーの振る舞いと1人プレイの回帰を検査
@@ -245,6 +246,7 @@ tests/
 | ファイル | 内容 |
 |---|---|
 | `build-assets.js` | `src/client/js/game/*.js` → `src/client/js/game.js`、`src/client/js/game/vendor/*.js` → `src/client/js/vendor.js` を、旧 `Rakefile` と同じ順序で結合する |
+| `dev-server.js` | ゲームの開発サーバー(`npm run dev`)。`src/client/` を配信し、すべての応答に `Cache-Control: no-store` を付ける。`src/client/` の外のファイルは返さない。Node.js の標準モジュールだけで動く。本番配信には使わない |
 
 - 結合の対象と順序はスクリプト内に配列で持つ。旧 `Rakefile` に定義されていた順序は以下(Git の履歴でも確認できる):
   - `vendor.js`: stats.js → sizzle.js → animator.js → audio-fx.js → state-machine.js
