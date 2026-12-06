@@ -618,7 +618,7 @@ module.exports = [
 |---|---|---|---|
 | `?perf=1` | `PERF` | 性能要件の測定(フレームレート・処理時間・エンコード時間・入力反映の遅延・`perf_ping`) | 追加 |
 | `?balance=1` | `BALANCE` | ゲームバランスのログ(機能設計書の KPI の測定手順) | 追加 |
-| `?players=N` | `PLAYERS` | 開始時に N 人(1〜4)を参加させる。2人目以降は空いているスロットに Warrior → Elf の順で入り、操作するコントローラーを持たない(その場に立っている)。複数プレイヤーの衝突・追跡・射撃の確認用 | 追加 |
+| `?players=N` | `PLAYERS` | 開始時に N 人(1〜4)を参加させる。2人目以降は空いているスロットに Warrior → Elf の順で入り、操作するコントローラーを持たない(その場に立っている)。複数プレイヤーの衝突・追跡・射撃の確認用。キーボード P2・ゲームパッドで途中参加する人は、残りの空きスロットに入る(4人なら参加できない) | 追加 |
 | `?relay=<url>` | (DEBUG ではなく `relay-url.js` が `URLSearchParams` で読む) | 中継サーバーの接続先の上書き(localhost のときだけ) | 追加 |
 | `?room=<CODE>` | (同上。`URLSearchParams`) | 招待URL(デバッグ用ではない) | 追加 |
 | `?level=` `?player=` `?nomonsters=1` `?nodamage=1` `?noautohurt=1` `?potions=` `?keys=` `?wall=` `?floor=` `?music=` `?grid=1` `?reset=1` `?heap=1` | 既存のまま | 既存のデバッグ用 | 既存 |

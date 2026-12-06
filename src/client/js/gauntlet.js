@@ -249,17 +249,6 @@ Gauntlet = function() {
       { key: Game.Key.THREE,  mode: 'up',   state: 'menu',    action: function()    { this.start(PLAYER.WIZARD);       } },
       { key: Game.Key.FOUR,   mode: 'up',   state: 'menu',    action: function()    { this.start(PLAYER.ELF);          } },
       { key: Game.Key.ESC,    mode: 'up',   state: 'playing', action: function()    { this.quit();                     } },
-      { key: Game.Key.LEFT,   mode: 'down', state: 'playing', action: function()    { this.player.moveLeft(true);      } },
-      { key: Game.Key.RIGHT,  mode: 'down', state: 'playing', action: function()    { this.player.moveRight(true);     } },
-      { key: Game.Key.UP,     mode: 'down', state: 'playing', action: function()    { this.player.moveUp(true);        } },
-      { key: Game.Key.DOWN,   mode: 'down', state: 'playing', action: function()    { this.player.moveDown(true);      } },
-      { key: Game.Key.LEFT,   mode: 'up',   state: 'playing', action: function()    { this.player.moveLeft(false);     } },
-      { key: Game.Key.RIGHT,  mode: 'up',   state: 'playing', action: function()    { this.player.moveRight(false);    } },
-      { key: Game.Key.UP,     mode: 'up',   state: 'playing', action: function()    { this.player.moveUp(false);       } },
-      { key: Game.Key.DOWN,   mode: 'up',   state: 'playing', action: function()    { this.player.moveDown(false);     } },
-      { key: Game.Key.SPACE,  mode: 'down', state: 'playing', action: function()    { this.player.fire(true);          } },
-      { key: Game.Key.SPACE,  mode: 'up',   state: 'playing', action: function()    { this.player.fire(false);         } },
-      { key: Game.Key.RETURN, mode: 'up',   state: 'playing', action: function()    { this.player.nuke();              } },
       { key: Game.Key.ESC,    mode: 'up',   state: 'help',    action: function()    { this.resume();                   } },
       { key: Game.Key.RETURN, mode: 'up',   state: 'help',    action: function()    { this.resume();                   } },
       { key: Game.Key.SPACE,  mode: 'up',   state: 'help',    action: function()    { this.resume();                   } }
@@ -340,7 +329,8 @@ Gauntlet = function() {
         this.storage     = this.clean(Game.storage());
         this.images      = resources.images;
         this.team        = { players: [ new Player(0), new Player(1), new Player(2), new Player(3) ], levelExiting: false, exitingSlot: null };
-        this.player      = this.team.players[0]; // the player controlled by the keyboard (chosen from the menu)
+        this.input       = this.createInput();
+        this.pendingJoins = []; // controllers that asked to join while joining was on hold (e.g. during the exit animation)
         this.viewport    = new Viewport();
         this.scoreboard  = new Scoreboard(cfg.levels[this.loadLevel()], this.loadHighScore(), this.loadHighWho());
         this.render      = new Render(resources.images);
@@ -354,6 +344,20 @@ Gauntlet = function() {
     // STATE MACHINE TRANSITIONS
     //---------------------------
 
+    createInput: function() {
+      var self  = this,
+          input = new Coop.InputManager({
+            keyTarget:   document,
+            focusTarget: window,
+            isHidden:    function()           { return document.hidden; },
+            getGamepads: function()           { return navigator.getGamepads ? navigator.getGamepads() : []; },
+            isCapturing: function()           { return self.is('playing'); },
+            isAssigned:  function(controller) { return self.isAssigned(controller); }
+          });
+      input.onJoinRequest(this.onJoinRequest.bind(this));
+      return input;
+    },
+
     onready: function() {
       $('booting').hide();
       this.runner.start();
@@ -365,12 +369,13 @@ Gauntlet = function() {
       this.sounds.playMenuMusic();
     },
 
-    onstart: function(event, previous, current, type, nlevel) {
-      this.joinPlayers(type);
+    onstart: function(event, previous, current, type, nlevel, controller) {
+      set_clear(this.pendingJoins);
+      this.joinPlayers(type, controller || this.input.keyboard.P1); // keyboard P1 only when started with the 1-4 keys
       this.load(to.number(nlevel, this.loadLevel()));
     },
 
-    joinPlayers: function(type) {
+    joinPlayers: function(type, controller) {
       var n, p, players = this.team.players,
           count = Game.Math.minmax(Math.floor(to.number(DEBUG.PLAYERS, 1)), 1, players.length);
       for(n = 0 ; n < players.length ; n++) {
@@ -378,15 +383,69 @@ Gauntlet = function() {
           players[n].leave();
         players[n].spectating = false;
       }
-      this.player = players[PLAYERS.indexOf(type)];
-      this.player.join(type);
+      players[PLAYERS.indexOf(type)].join(type, controller);
       for(n = 0 ; (n < players.length) && (count > 1) ; n++) { // DEBUG: extra players (without a controller) fill the free slots in order
         p = players[n];
         if (!p.joined) {
-          p.join(PLAYERS[n]);
+          p.join(PLAYERS[n], null);
           count--;
         }
       }
+    },
+
+    //---------------------------------------------
+    // JOINING A GAME IN PROGRESS (local, PRD F2)
+    //---------------------------------------------
+
+    onJoinRequest: function(controller) { // an unassigned controller pressed its join button (keyboard P2: F, gamepad: START)
+      if (this.is('menu')) {
+        if (controller.kind === 'gamepad')
+          this.start(PLAYER.WARRIOR, undefined, controller); // gamepad START from the menu starts a new game
+        return;
+      }
+      switch(Coop.Join.decide(this.current, this.team.levelExiting)) {
+        case Coop.Join.DECISION.ACCEPT: this.joinPlayer(controller); break;
+        case Coop.Join.DECISION.HOLD:   if (!set_contains(this.pendingJoins, controller)) set_add(this.pendingJoins, controller); break;
+      }
+    },
+
+    joinPending: function() { // let players who were put on hold join, once joining is possible again
+      var n;
+      if (this.pendingJoins.length && this.canJoin()) {
+        for(n = 0 ; n < this.pendingJoins.length ; n++) {
+          if (this.pendingJoins[n].connected !== false) // a gamepad unplugged while waiting doesnt join
+            this.joinPlayer(this.pendingJoins[n]);
+        }
+        set_clear(this.pendingJoins);
+      }
+    },
+
+    canJoin: function() {
+      return Coop.Join.decide(this.current, this.team.levelExiting) === Coop.Join.DECISION.ACCEPT;
+    },
+
+    joinPlayer: function(controller) { // next free character, near the players who are still playing, with initial health/score/keys/potions
+      var player, pos,
+          players = this.team.players,
+          slot    = Coop.Join.nextFreeSlot(players),
+          origin  = Coop.Join.joinOrigin(players) || this.map.start; // (computed before the new player joins)
+      if (slot < 0)
+        return null;
+      player = players[slot];
+      player.join(PLAYERS[slot], controller);
+      pos = this.map.findFreeSpot(origin.x, origin.y, player);
+      this.map.occupy(pos.x, pos.y, player);
+      this.input.stateFor(controller).sync(); // the join button may still be held - dont mistake it for a released potion button
+      return player;
+    },
+
+    isAssigned: function(controller) {
+      var n, players = this.team.players;
+      for(n = 0 ; n < players.length ; n++) {
+        if (players[n].joined && (players[n].controller === controller))
+          return true;
+      }
+      return false;
     },
 
     placePlayers: function(map) { // place everybody who is not spectating near the start, in slot order, without overlapping
@@ -451,6 +510,7 @@ Gauntlet = function() {
     onfinish: function(event, previous, current) {
       var n, players = this.team.players;
       this.saveHighScore();
+      set_clear(this.pendingJoins);
       for(n = 0 ; n < players.length ; n++) {
         if (players[n].joined)
           players[n].leave();
@@ -477,15 +537,37 @@ Gauntlet = function() {
 
     update: function(frame) {
       var n, p, players;
+      this.input.poll(); // every frame (gamepads must be polled, and gamepad START can start a game from the menu)
+      if (!this.is('playing'))
+        this.inputLive = false;
       if (this.canUpdate) {
         players = this.team.players;
+        if (this.is('playing')) {
+          this.joinPending();
+          this.applyInputs();
+        }
         for(n = 0 ; n < players.length ; n++) { // in slot order (if 2 players reach the exit in the same frame, the lower slot wins)
           p = players[n];
           if (p.joined)
             p.update(frame, p, this.map, this.viewport);
         }
-        this.map.update(      frame, this.player,         this.map, this.viewport); // (entities no longer use the player argument - monsters choose their own target)
+        this.map.update(      frame, null,                this.map, this.viewport); // (entities no longer use the player argument - monsters choose their own target)
         this.viewport.update( frame, this.cameraTarget(), this.map, this.viewport);
+      }
+    },
+
+    applyInputs: function() {
+      var n, p, state, players = this.team.players;
+      if (!this.inputLive) {      // first frame back in 'playing' (after loading/help) - buttons released meanwhile
+        this.input.syncAll();     // must not count as a released potion button
+        this.inputLive = true;
+      }
+      for(n = 0 ; n < players.length ; n++) {
+        p = players[n];
+        if (p.joined && p.controller) { // (?players=N debug players have no controller)
+          state = this.input.stateFor(p.controller);
+          p.applyInput(state.current, state.nukeReleased());
+        }
       }
     },
 
@@ -506,15 +588,13 @@ Gauntlet = function() {
       this.debugHeap(frame);
     },
 
-    cameraTarget: function() { // keyboard player, or (once they are spectating) the first player still on the map (shared camera is PRD F3)
+    cameraTarget: function() { // the first player still on the map, in slot order (shared camera is PRD F3)
       var n, players = this.team.players;
-      if (this.player.visible())
-        return this.player;
       for(n = 0 ; n < players.length ; n++) {
         if (players[n].visible())
           return players[n];
       }
-      return this.player;
+      return players[0];
     },
 
     //------------------------
@@ -670,7 +750,7 @@ Gauntlet = function() {
     },
 
     checkCoopConfig: function() {
-      if ((typeof Coop === 'undefined') || !Coop.config || !Coop.Targeting || !Coop.Collision || !Coop.Spawn)
+      if ((typeof Coop === 'undefined') || !Coop.config || !Coop.Targeting || !Coop.Collision || !Coop.Spawn || !Coop.InputState || !Coop.Join || !Coop.InputManager)
         throw new Error("js/coop/*.js must be loaded before js/gauntlet.js (see index.html)");
       var config = Coop.config;
       if ((config.FPS !== FPS) || (config.TILE !== TILE) || (config.VIEWPORT.TW !== VIEWPORT.TW) || (config.VIEWPORT.TH !== VIEWPORT.TH))
@@ -1350,7 +1430,10 @@ Gauntlet = function() {
     active:  function() { return this.joined && !this.dead && !this.exiting; },
     visible: function() { return this.joined && !this.spectating;            }, // on the map (alive, exiting, or the last player lying dead)
 
-    join: function(type) {
+    join: function(type, controller) {
+      this.controller = controller || null; // ControllerRef from Coop.InputManager (null: no input, e.g. ?players=N debug players)
+      this.x          = null;               // off the map until placed
+      this.y          = null;
       this.type       = type;
       this.joined     = true;
       this.spectating = false;
@@ -1450,6 +1533,17 @@ Gauntlet = function() {
         this.exiting = { max: exit.type.speed, count: exit.type.speed, fpf: exit.type.fpf, dx: (exit.x - this.x), dy: (exit.y - this.y) };
         publish(EVENT.PLAYER_EXITING, this, exit);
       }
+    },
+
+    applyInput: function(input, nukeReleased) { // input is a PlayerInput from Coop.InputManager
+      this.moving.up    = input.up;
+      this.moving.down  = input.down;
+      this.moving.left  = input.left;
+      this.moving.right = input.right;
+      this.setDir();
+      this.firing = input.fire;
+      if (nukeReleased) // potions are used when the button is released (as before)
+        this.nuke();
     },
 
     fire:      function(on) { this.firing       = on;                 },

@@ -18,6 +18,7 @@ const SCRIPTS = [
   'game/base.js', 'game/game.js', 'game/pubsub.js', 'game/key.js', 'game/math.js',
   'game/vendor/state-machine.js',
   'coop/config.js', 'coop/targeting.js', 'coop/collision.js', 'coop/spawn.js',
+  'coop/input-state.js', 'coop/join.js', 'coop/input-manager.js',
   'gauntlet.js',
 ];
 
@@ -52,6 +53,33 @@ function createDomStub() {
   return proxy;
 }
 
+/** addEventListener / dispatch だけを持つイベントの送り先(document / window の代わり) */
+function createEventTarget() {
+  const listeners = {};
+  return {
+    addEventListener(type, listener) { (listeners[type] = listeners[type] || []).push(listener); },
+    dispatch(type, event) {
+      const ev = Object.assign({ defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } }, event);
+      for (const listener of listeners[type] || []) listener(ev);
+      return ev;
+    },
+  };
+}
+
+/**
+ * 標準配置のゲームパッド(navigator.getGamepads() の要素の代わり)。
+ * @param {{ index?: number, id?: string, pressed?: number[], axes?: number[], mapping?: string }} [options]
+ */
+function gamepad(options) {
+  const opts = options || {};
+  const buttons = [];
+  for (let n = 0; n < 17; n++) buttons.push({ pressed: (opts.pressed || []).includes(n), value: 0 });
+  return {
+    id: opts.id || 'Test Pad', index: opts.index || 0, mapping: opts.mapping === undefined ? 'standard' : opts.mapping,
+    axes: opts.axes || [0, 0, 0, 0], buttons,
+  };
+}
+
 /**
  * 外周が壁で、START_TILE に開始地点がある 30×30 のレベルを、RGBA のピクセル列で作る。
  * @param {Array<[number, number, number]>} placements - [tx, ty, ピクセル値]
@@ -83,18 +111,28 @@ function monsterPixel(name) { return PIXEL.MONSTER | (MONSTER_INDEX[name] << 4);
 /**
  * gauntlet.js を読み込み、メニューで 1 キー(Warrior)を押してゲームを開始する。
  *
- * @param {{ search?: string, placements?: Array<[number, number, number]>, nlevel?: number }} [options]
- *   search: URL のクエリ(例: '?players=4')、placements: レベルに置く物、nlevel: 開始するレベル番号
- * @returns {{ game: object, sandbox: object }}
+ * @param {{ search?: string, placements?: Array<[number, number, number]>, nlevel?: number, menu?: boolean }} [options]
+ *   search: URL のクエリ(例: '?players=4')、placements: レベルに置く物、nlevel: 開始するレベル番号、
+ *   menu: 真ならメニューのまま返す(1 キーを押さない)
+ * @returns {{ game: object, sandbox: object, input: object }}
+ *   input: 偽のキーボード・ゲームパッドの操作(keyDown / keyUp / blur / hide / setGamepad / removeGamepad)
  */
 function startGame(options) {
   const opts = options || {};
   const stub = createDomStub();
   const pixels = buildLevel(opts.placements || []);
+  const documentTarget = createEventTarget();
+  const windowTarget = createEventTarget();
+  const pads = [null, null, null, null];
   const sandbox = {
     console,
-    navigator: { userAgent: 'node' },
-    document: { addEventListener() {}, createElement() { return stub; } },
+    setTimeout() {},   // ヘルプの自動再開(テストでは明示的に resume する)
+    navigator: { userAgent: 'node', getGamepads: () => pads.slice() },
+    document: {
+      hidden: false,
+      addEventListener: documentTarget.addEventListener,
+      createElement() { return stub; },
+    },
     location: { search: opts.search || '' },
     $: () => stub,
     Animator: function() { return stub; },
@@ -103,6 +141,7 @@ function startGame(options) {
   };
   sandbox.Animator.tx = {};
   sandbox.window = sandbox;
+  sandbox.addEventListener = windowTarget.addEventListener;
   vm.createContext(sandbox);
   for (const file of SCRIPTS) {
     vm.runInContext(fs.readFileSync(path.join(JS_DIR, file), 'utf8'), sandbox, { filename: file });
@@ -127,8 +166,21 @@ function startGame(options) {
   game.run({ start() {}, setSize() {}, canvas: { fade() {} } });
   for (const level of game.cfg.levels) level.source = { width: LEVEL_TW, height: LEVEL_TH };
   game.storage['gauntlet.nlevel'] = opts.nlevel === undefined ? DEFAULT_NLEVEL : opts.nlevel;
-  game.cfg.keys[0].action.call(game);   // メニューで 1 キー(Warrior で開始)
-  return { game, sandbox };
+  if (!opts.menu) game.cfg.keys[0].action.call(game);   // メニューで 1 キー(Warrior で開始)
+
+  const input = {
+    /** @returns {object} 送ったイベント(defaultPrevented を確かめられる) */
+    keyDown: (code, modifiers) => documentTarget.dispatch('keydown', Object.assign({ code }, modifiers)),
+    keyUp: (code, modifiers) => documentTarget.dispatch('keyup', Object.assign({ code }, modifiers)),
+    blur: () => windowTarget.dispatch('blur', {}),
+    hide: () => {
+      sandbox.document.hidden = true;
+      documentTarget.dispatch('visibilitychange', {});
+    },
+    setGamepad: (pad) => { pads[pad.index] = pad; },
+    removeGamepad: (index) => { pads[index] = null; },
+  };
+  return { game, sandbox, input };
 }
 
 /**
@@ -161,5 +213,5 @@ function movePlayer(game, player, x, y) {
 
 module.exports = {
   TILE, START_TILE, DIR: { RIGHT: 2, DOWN: 4 },
-  startGame, advance, tileOf, movePlayer, treasurePixel, monsterPixel,
+  startGame, advance, tileOf, movePlayer, treasurePixel, monsterPixel, gamepad,
 };

@@ -424,6 +424,8 @@ const game = {
 | `lost` / `won` | 受け付けない(ローカル) / オンラインは部屋への参加だけ受け付け、ゲストはロビー画面で待つ。キャラクター選択はロビー復帰後 | 演出中に人を増やさない |
 | `menu` / `booting` | 受け付けない(ローカル)/ オンラインはロビーで受け付ける | |
 
+- **判定の置き場所**: ローカル分の表は `Coop.Join.decide(state, levelExiting)`(`js/coop/join.js`)が `'accept'` / `'hold'` / `'reject'` で返す。表にない一時的な状態 `starting`(`onstart` の処理中)も保留にする。空きスロット(`nextFreeSlot`)と出現の基準位置(`joinOrigin`: 操作可能なプレイヤーの重心、いなければ表示中のプレイヤーの重心)も同じファイルに置く
+- **保留した参加**: `game.pendingJoins` に入れ(同じコントローラーは1回だけ)、`update` で `canJoin()` が真になった最初のフレームに参加させる。`onstart` / `onfinish` で空にする
 - **最初のプレイヤー**: ローカルではメニューで 1〜4 キーを押して開始する(既存)。ゲームパッドの Start でも開始でき、その場合は Warrior(空いていれば)で始まる
 - **キーボード P1(矢印キー)の割り当て**: メニューの 1〜4 キーで開始したときだけ割り当てる。ゲームパッドで開始した場合、そのゲーム中は P1 キーボードで途中参加できない(途中参加の参加ボタンは P2 キーボードの F とゲームパッドの Start のみ。PRD F2)
 - **オンラインのホストの追加コントローラー**: オンライン時、ホスト側で2人目以降のローカルコントローラーは参加できない(1ピア = 1プレイヤー。部屋の4枠とスロットの4枠を一致させる)
@@ -454,7 +456,7 @@ class Player {
   constructor(slot: number);
   join(type: PlayerType, controller: ControllerRef, name?: string): void;  // 下表の値で初期化
   leave(): void;
-  applyInput(input: PlayerInput, prev: PlayerInput): void;  // moveUp/fire 等を呼び分け、nuke は true→false で発動
+  applyInput(input: PlayerInput, nukeReleased: boolean): void;  // 移動・射撃を設定し、nukeReleased(InputState が true→false を検出)なら nuke()
   respawn(x: number, y: number): void;    // 体力を初期値に、invulnerableFrames = 120。鍵・ポーション・スコアは保持。dead / spectating を false にし、
                                           // game.map.occupy(x, y, this) を必ず呼ぶ(同じ座標でも呼ぶ。unoccupy で cells を空にしてあるため再登録される)
   spectate(): void;                       // 観戦状態にし、map.unoccupy で当たり判定から外す(座標は保持)
@@ -536,8 +538,10 @@ class TeamRules {
 ```typescript
 class InputManager {
   poll(): void;                                         // update の先頭で呼ぶ(ゲームパッドはポーリング)
-  inputFor(controller: ControllerRef): PlayerInput;     // コントローラーの現在の入力(使い回しオブジェクト)
+  stateFor(controller: ControllerRef): InputState;      // current: 現在の PlayerInput(使い回し)、nukeReleased(): ポーションを今回離したか
+  keyboard: { P1: ControllerRef, P2: ControllerRef };   // キーボードのコントローラー(固定のオブジェクト。参照で比較する)
   onJoinRequest(callback: (controller: ControllerRef) => void): void;
+  syncAll(): void;                                      // playing に戻った最初のフレームで呼ぶ(前フレーム値を現在値に揃える)
   setRemoteInput(peerIndex: number, flags: number, seq: number): void;  // ホストがゲストの入力を登録
   clearRemoteInput(peerIndex: number): void;            // ゲスト離脱時に全ボタンを離した状態にする
   reset(): void;                                        // 全入力を離した状態にする
@@ -552,7 +556,11 @@ class InputManager {
 - **ゲームパッド**: `mapping === 'standard'` のゲームパッドのみ対応する(ボタン番号が標準配置で決まるため)。それ以外は無視する。切断後に再接続されたゲームパッドは、まず `Gamepad.index` が同じ割り当てに戻し、`index` が変わっていた場合は `Gamepad.id` が同じで割り当てのないものに戻す(同じ機種を複数台つなぐと `id` が同じになるため、`index` を優先する)
 - **安全なコンテキスト**: Gamepad API とクリップボードのコピーは HTTPS または localhost でしか使えない(`docs/architecture.md` の技術的制約)
 
-**依存関係**: KeyboardEvent、Gamepad API
+- **計算の分離**: キー状態 → `PlayerInput`、ゲームパッドの読み取り、ポーションの「離した」検出、再接続時の割り当ての探索は `Coop.InputState`(`js/coop/input-state.js`、Node.js でテスト可)に置く。InputManager はイベントの購読と Gamepad API の呼び出しだけを持つ
+- **スクロールの抑止**: ゲームで使うキー(両スキームの全キー)は、`playing` の間だけ `preventDefault()` する(プレイ中に矢印キー・Space でページがスクロールしない。メニューなどでは止めない)
+- **コンストラクタ**: `new Coop.InputManager({ keyTarget, focusTarget, isHidden, getGamepads, isCapturing, isAssigned })`。ブラウザの `document` / `window` / `navigator` とゲームの状態は、`gauntlet.js` が関数で渡す(`js/coop/` から `game` を参照しない)
+
+**依存関係**: KeyboardEvent、Gamepad API、`Coop.InputState`
 
 ### Camera(新規・`Coop.Camera`)と Viewport(既存・変更)
 
