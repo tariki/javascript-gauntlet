@@ -47,7 +47,8 @@
 |------|-----------|------|----------|
 | node:test / node:assert | Node.js 組み込み | ユニットテスト・統合テスト | 追加依存ゼロ。CommonJS のモジュールをそのまま読み込める。カバレッジも `--experimental-test-coverage` で取得可能 |
 | ESLint | 9.x(flat config) | 新規コードの静的解析 | 未定義変数・未使用変数などのバグを早期検出。対象は新規ディレクトリのみとし、既存コードの大量修正を避ける |
-| Python 3 `http.server` | Debian 12 の `python3`(3.11) | 開発時の静的ファイル配信 | 標準ライブラリだけで動く。元イメージには `python3-minimal` しかないため、devcontainer の作成時に `python3` パッケージを入れる。localhost で配信するため Gamepad API・クリップボードも使える |
+| 開発サーバー(`scripts/dev-server.js`) | 自作(Node.js の標準モジュールのみ) | 開発時の静的ファイル配信(`npm run dev`) | すべての応答に `Cache-Control: no-store` を付け、書き換えた JS を確実に反映させる(`<script>` の `?v=` は `PROTOCOL_VERSION` を上げるまで変えないため、キャッシュする静的サーバーでは古い JS が残る)。localhost で配信するため Gamepad API・クリップボードも使える |
+| Python 3 `http.server` | Debian 12 の `python3`(3.11) | 静的ファイル配信の代替 | 標準ライブラリだけで動く。キャッシュを止めるヘッダーは返さない。元イメージには `python3-minimal` しかないため、devcontainer の作成時に `python3` パッケージを入れる |
 | 結合スクリプト(`scripts/build-assets.js`) | 自作(Node.js) | `src/client/js/game.js` / `src/client/js/vendor.js` の再生成 | 既存の Ruby/Rake 環境(`Rakefile`)は gem が古く現行 Ruby で動かないため削除した。旧 `Rakefile` と同じ順序で連結するだけの処理を Node.js で実装する |
 
 ## アーキテクチャパターン
@@ -436,7 +437,7 @@ module.exports = [
 
 | 対象 | 開発環境 | 本番環境 |
 |---|---|---|
-| 静的ファイル(ゲーム本体) | `python3 -m http.server 8000 --directory src/client` | 任意の静的ホスティング(例: GitHub Pages。配信対象は `src/client/` のため、GitHub Actions でこのフォルダを公開する)。HTTPS 必須(Gamepad API とクリップボードが HTTPS でしか使えない) |
+| 静的ファイル(ゲーム本体) | `npm run dev`(`scripts/dev-server.js`。ポート 8000、キャッシュさせない) | 任意の静的ホスティング(例: GitHub Pages。配信対象は `src/client/` のため、GitHub Actions でこのフォルダを公開する)。HTTPS 必須(Gamepad API とクリップボードが HTTPS でしか使えない) |
 | 中継サーバー | `npm run relay`(`ws://localhost:8787/ws`) | WebSocket に対応した PaaS(選定基準は下表)。`npm start` で起動する |
 
 - **中継サーバーの接続先**: `src/client/js/coop/relay-url.js` に既定値(開発: `ws://localhost:8787/ws`)を書き、本番配信時はこのファイルだけを書き換える(中継サーバーが読み込む `config.js` / `protocol.js` とは分ける)

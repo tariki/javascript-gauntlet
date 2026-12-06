@@ -35,7 +35,10 @@ DEVELOPMENT
 The game is 100% client side javascript and css. Everything the browser needs lives in `src/client/`,
 and it should run when that directory is served up by any web server:
 
-    python3 -m http.server 8000 --directory src/client
+    npm run dev
+
+`npm run dev` serves `src/client/` on port 8000 and tells the browser not to cache anything
+(`python3 -m http.server 8000 --directory src/client` also works, but the browser may keep using old javascript files).
 
 Any changes to the following files (under `src/client/`) will be reflected immediately on refresh of the browser
 
