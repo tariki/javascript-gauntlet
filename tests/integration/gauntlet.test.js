@@ -437,3 +437,54 @@ describe('gauntlet.js(1人プレイの回帰)', () => {
     assert.deepEqual(map(game.team.players, (p) => p.joined), [false, false, false, false]);
   });
 });
+
+describe('gauntlet.js(メニューの BGM)', () => {
+  /** メニューの BGM の再生回数を数え、鳴っているかを切り替えられるようにする */
+  function spyMenuMusic(game) {
+    const menu = game.sounds.sounds.menu;
+    const spy = { plays: 0 };
+    menu.audio = { paused: true, ended: false };   // 起動時の再生はブラウザに拒否されて止まったまま
+    menu.play = () => {
+      spy.plays++;
+      return menu.audio;
+    };
+    return spy;
+  }
+
+  it('メニューで最初にキーを押すかクリックしたとき、止まっている BGM を再生する', () => {
+    for (const gesture of ['keyDown', 'mouseDown']) {
+      const { game, input } = startGame({ menu: true });
+      const spy = spyMenuMusic(game);
+      if (gesture === 'keyDown') input.keyDown('KeyQ');
+      else input.mouseDown();
+      assert.equal(spy.plays, 1, gesture);
+    }
+  });
+
+  it('BGM が鳴っていれば、操作しても再生し直さない', () => {
+    const { game, input } = startGame({ menu: true });
+    const spy = spyMenuMusic(game);
+    input.keyDown('KeyQ');
+    game.sounds.sounds.menu.audio.paused = false;   // 再生が始まった
+    input.keyDown('KeyQ');
+    input.mouseDown();
+    assert.equal(spy.plays, 1);
+  });
+
+  it('ミュート中は再生しない', () => {
+    const { game, input } = startGame({ menu: true });
+    const spy = spyMenuMusic(game);
+    game.sounds.toggleMute(true);
+    input.keyDown('KeyQ');
+    assert.equal(spy.plays, 0);
+  });
+
+  it('プレイ中はメニューの BGM を再生しない', () => {
+    const { game, input } = startGame();
+    const spy = spyMenuMusic(game);
+    input.keyDown('ArrowUp');
+    input.mouseDown();
+    assert.equal(game.current, 'playing');
+    assert.equal(spy.plays, 0);
+  });
+});

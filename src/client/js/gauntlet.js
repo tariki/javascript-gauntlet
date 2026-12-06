@@ -1964,6 +1964,11 @@ Gauntlet = function() {
 
       $('sound').on('click', this.onClickMute.bind(this)).show();
 
+      var onUserGesture = this.onUserGesture.bind(this);
+      document.addEventListener('keydown',    onUserGesture, false);
+      document.addEventListener('mousedown',  onUserGesture, false);
+      document.addEventListener('touchstart', onUserGesture, false);
+
       subscribe(EVENT.START_LEVEL,        this.onStartLevel.bind(this));
       subscribe(EVENT.PLAYER_FIRE,        this.onPlayerFire.bind(this));
       subscribe(EVENT.MONSTER_FIRE,       this.onMonsterFire.bind(this));
@@ -2002,6 +2007,11 @@ Gauntlet = function() {
     onPlayerHurt: function(player, damage) {
       if (!player.hurtSound || player.hurtSound.ended) // only play 1 at a time
         player.hurtSound = this.play(this.sounds[player.type.sex + "pain" + Game.Math.randomInt(1,2)]);
+    },
+
+    onUserGesture: function() { // browsers block audio until the user interacts - so the menu music (played at startup) may not have started yet
+      if (game.is('menu') && this.sounds.menu.audio.paused)
+        this.playMenuMusic(); // (play does nothing while muted)
     },
 
     onClickMute: function(event) {
