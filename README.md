@@ -40,6 +40,10 @@ and it should run when that directory is served up by any web server:
 `npm run dev` serves `src/client/` on port 8000 and tells the browser not to cache anything
 (`python3 -m http.server 8000 --directory src/client` also works, but the browser may keep using old javascript files).
 
+Online co-op (in development) goes through a small WebSocket relay server in `src/server/`:
+
+    npm run relay        # ws://localhost:8787/ws (npm run relay:slow adds ~150ms of round trip latency)
+
 Any changes to the following files (under `src/client/`) will be reflected immediately on refresh of the browser
 
   - js/gauntlet.js

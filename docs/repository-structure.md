@@ -70,7 +70,7 @@ javascript-gauntlet/
 |---|---|---|---|
 | `config.js` | 設定 | ○ | 定数(チーム残機・無敵時間・送信間隔など。`FPS` / `TILE` / `VIEWPORT` の複製を含む) |
 | `relay-url.js` | 設定 | ×(テストしない) | 中継サーバーの接続先URL(本番配信時はこのファイルだけを書き換える。`src/server/` からは読み込まない)。`?relay=` による上書き(localhost のときだけ)のため `location` に依存する。ブラウザ専用としてテストせず、カバレッジの集計からも除く |
-| `protocol.js` | Protocol | ○ | `PROTOCOL_VERSION`、メッセージ種別、エラーコード(`ERROR`)、サウンド番号表(`SOUND`)と FX 番号表(`FX`)、INPUT/SNAPSHOT のエンコード/デコード、部屋コード形式、表示名の正規化 |
+| `protocol.js` | Protocol | ○ | `PROTOCOL_VERSION`、メッセージ種別、エラーコード(`ERROR`)、サウンド番号表(`SOUND`)と FX 番号表(`FX`)、INPUT/SNAPSHOT のエンコード/デコード、部屋コード形式、表示名の正規化。現在は中継に必要な部分(`PEER` / `MSG` / `INPUT_LENGTH` / `ERROR` / `ERROR_TEXT` / `ROOM_CODE` / `normalizeRoomCode` / `normalizeName` / `defaultName`)まで実装済みで、エンコード/デコードと番号表は F6 で追加する |
 | `team-rules.js` | ロジック | ○ | `TeamRules`: チーム残機・復活・観戦・ゲームオーバー・出口ルール |
 | `targeting.js` | ロジック | ○ | 最も近い操作可能プレイヤーの選択 |
 | `collision.js` | ロジック | ○ | `Map.occupied` でプレイヤーとの判定を飛ばす条件(`skipPlayer`。武器のすり抜け・重なり済みの相手・マップ外)、射撃で宝が壊れるかの判定(`destroysTreasure`) |
@@ -234,7 +234,7 @@ tests/
 ├── integration/
 │   ├── relay.test.js          # createRelayServer で中継サーバーを起動し、クライアントで接続するシナリオ(relay.js はここで検証する)
 │   └── gauntlet.test.js       # 本物の gauntlet.js を vm で動かし、複数プレイヤーの振る舞いと1人プレイの回帰を検査
-└── helpers/                   # テスト用の共通処理(偽ソケット、テスト用プレイヤー生成(factories.js)、gauntlet.js を vm で起動する gauntlet-vm.js など)
+└── helpers/                   # テスト用の共通処理(MessageRouter 用の偽の接続 fake-connection.js、中継サーバーを起動して ws で接続する relay-client.js、テスト用プレイヤー生成 factories.js、gauntlet.js を vm で起動する gauntlet-vm.js など)
 ```
 
 **命名規則**:
@@ -312,7 +312,7 @@ tests/
 - `"type": "module"` を **入れない**。入れると `.js` が ES Modules として読まれ、本プロジェクトのモジュール形式(`require` / `module.exports`)が動かなくなる
 - `engines.node` は `>=24`(`docs/architecture.md` の依存関係管理)
 - `private: true` にする(npm に公開しない)
-- npm scripts の一覧は `docs/development-guidelines.md` の「npm スクリプト」を正とする(`test` / `test:coverage` / `lint` / `start` / `relay` / `relay:slow` / `build:assets`。`start` / `relay` / `relay:slow` は中継サーバーの実装時に追加する)
+- npm scripts の一覧は `docs/development-guidelines.md` の「npm スクリプト」を正とする(`dev` / `start` / `relay` / `relay:slow` / `test` / `test:coverage` / `lint` / `build:assets`)
 
 ## 命名規則
 

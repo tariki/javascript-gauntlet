@@ -824,6 +824,8 @@ class GuestSession {
 
 ### RelayServer(新規・フェーズ2、Node.js)
 
+**実装**: `src/server/`(`relay.js` / `settings.js` / `room-manager.js` / `message-router.js` / `rate-limiter.js`。構成は `docs/repository-structure.md`)
+
 **責務**:
 - 部屋の作成・参加・退出の管理
 - ホスト⇔ゲスト間のメッセージ中継。中身(ペイロード)は解釈しないが、宛先と種別バイトだけは検査する(ゲストからはホスト宛の INPUT のみ通す)
@@ -1113,6 +1115,15 @@ WebSocket エンドポイント: `wss://<relay-host>/ws`
 | `SNAPSHOT` | ホスト→ゲスト | バイナリ |
 
 - ゲストは、`from` がホスト(0)でないメッセージを捨てる
+
+**中継サーバーの細かな扱い**(実装で決めたもの):
+- `leave_room` の後も WebSocket の接続は残る(同じ接続で別の部屋を作る・参加できる)。部屋が `room_closed` で閉じたときも同じ。ただし部屋に入らないまま10〜20秒たつと切断する(クライアントは `room_closed` を表示した後の切断を「接続が切れました」として扱わない)
+- 部屋が閉じた直後に届いた、その部屋宛ての `relay`・バイナリ(`room_closed` の前に送られていた INPUT など)は黙って捨てる。一度も部屋に入っていない接続からのものは `INVALID_MESSAGE`
+- 違反(`INVALID_MESSAGE` / `RATE_LIMITED`)で切断するときは、相手の close を待たずにすぐ部屋から外す(ホストなら部屋を閉じる)
+- 形式に合わない部屋コード(`0` / `O` を含むなど)は `ROOM_NOT_FOUND`。`ROOM_NOT_FOUND` / `ROOM_FULL` / `VERSION_MISMATCH` を部屋への参加の失敗として IP ごとに数える
+- ホストの `relay` の `to` は 1〜3 の整数(省略で全ゲスト)。それ以外は `INVALID_MESSAGE`。宛先のゲストがすでに退出していたら捨てる(エラーにしない)
+- 部屋は、ホストが最初の SNAPSHOT を送った時点で「ゲームが始まった」とみなし、`ROOM_IDLE_MINUTES` の対象から外す(中継サーバーは `relay` の中身を解釈しないため)。ゲストがいなくても SNAPSHOT を1回送れば対象から外れるが、IP ごとの部屋数の上限(`MAX_ROOMS_PER_IP`)で占有できる数は限られる
+- ホストのバイナリは SNAPSHOT で長さ2バイト以上(中身は解釈しない)。ゲストのバイナリは INPUT で長さちょうど4バイト(宛先 + INPUT 3バイト)
 
 ### エラーコード
 
