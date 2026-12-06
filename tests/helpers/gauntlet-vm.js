@@ -115,7 +115,7 @@ function monsterPixel(name) { return PIXEL.MONSTER | (MONSTER_INDEX[name] << 4);
  *   search: URL のクエリ(例: '?players=4')、placements: レベルに置く物、nlevel: 開始するレベル番号、
  *   menu: 真ならメニューのまま返す(1 キーを押さない)
  * @returns {{ game: object, sandbox: object, input: object }}
- *   input: 偽のキーボード・ゲームパッドの操作(keyDown / keyUp / blur / hide / setGamepad / removeGamepad)
+ *   input: 偽のキーボード・マウス・ゲームパッドの操作(keyDown / keyUp / mouseDown / blur / hide / setGamepad / removeGamepad)
  */
 function startGame(options) {
   const opts = options || {};
@@ -172,6 +172,7 @@ function startGame(options) {
     /** @returns {object} 送ったイベント(defaultPrevented を確かめられる) */
     keyDown: (code, modifiers) => documentTarget.dispatch('keydown', Object.assign({ code }, modifiers)),
     keyUp: (code, modifiers) => documentTarget.dispatch('keyup', Object.assign({ code }, modifiers)),
+    mouseDown: () => documentTarget.dispatch('mousedown', {}),
     blur: () => windowTarget.dispatch('blur', {}),
     hide: () => {
       sandbox.document.hidden = true;
