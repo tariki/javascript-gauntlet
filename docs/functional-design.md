@@ -571,15 +571,23 @@ class InputManager {
 **インターフェース**:
 ```typescript
 const Camera = {
-  // 重心(マップ端でクランプ済みのビューポート左上)を out に書き込む
-  viewFor(players: Player[], mapW: number, mapH: number, viewW: number, viewH: number, out: {x, y}): void;
-  // players[idx] を (nx, ny) に動かしたとき、全員の当たり判定が新しいビューポートに収まるか
+  isTarget(p: Player): boolean;  // joined && !spectating && x != null(出口中・レベル移動待ちは含む。配置前は除く)
+  // 対象の重心を out に書く。players[idx] は (nx, ny) にいるとみなす(idx = -1 なら全員が現在位置)。対象がいなければ false
+  centroid(players: Player[], idx: number, nx: number, ny: number, out: {x, y}): boolean;
+  // ビューポートの左上をマップ端にクランプする(既存の Viewport.move と同じ式: 0 〜 map − view − 1)
+  clamp(x: number, y: number, mapW: number, mapH: number, viewW: number, viewH: number, out: {x, y}): {x, y};
+  // players[idx] を (nx, ny) に動かしたときのビューポートから、対象全員の cbox がはみ出すピクセル数の合計
+  overflow(players: Player[], idx: number, nx: number, ny: number,
+           mapW: number, mapH: number, viewW: number, viewH: number): number;
+  // overflow(移動後) <= overflow(移動前)。移動前に全員収まっていれば「移動後も全員収まる」と同じ
   fitsAfterMove(players: Player[], idx: number, nx: number, ny: number,
                 mapW: number, mapH: number, viewW: number, viewH: number): boolean;
 };
 ```
 
-- クランプ式は既存の `Viewport.move`(`gauntlet.js:1571-1574`)と同じにし、`Viewport.update` もこの `viewFor` を呼ぶ(計算を二重に持たない)
+- `Viewport.move` は `Coop.Camera.clamp` を呼ぶ(計算を二重に持たない。`fitsAfterMove` と画面の位置が必ず一致する)
+- `Viewport.update` は `Coop.Camera.centroid` で `viewport.focus`(最後に有効だった重心)を更新し、`center(focus)` する。ズームアウト中は `zoom(1/TILE, focus)`。`focus` はレベル開始時に開始地点で初期化する
+- `Player.update` は滑り方向(`SLIDE_DIRECTIONS`)ごとに、`trymove` の前に `Player.fitsOnScreen(dir, map, viewport)`(移動先は `trymove` と同じ式)で `fitsAfterMove` を確かめ、偽ならその方向を飛ばす(衝突イベントは出さない)
 - `viewW` / `viewH` は引数で受け取る(勝敗時のズームで小数になるため)
 
 ### Map(既存・変更)
@@ -1132,7 +1140,7 @@ function nearestActive(players, x, y) {
 
 **目的**: 全員を同じ画面に収める(PRD F3)
 
-**ステップ1: カメラ位置の計算**(`Camera.viewFor`)
+**ステップ1: カメラ位置の計算**(`Camera.centroid` → `Viewport.center` → `Camera.clamp`)
 - 対象: 参加中かつ観戦中でないプレイヤー(出口アニメーション中・レベル移動待ちを含む)
 - 中心 = 対象プレイヤーの座標の平均(重心)。対象がいなければ直前の位置を維持
 - **最後に有効だった重心**: Camera は、対象が1人以上いたときの重心を保持する。ゲームオーバー(全員観戦中)では対象がいないため、`lost` の間の `Viewport.update` は、この「最後に有効だった重心」を既存の `zoom(1/TILE, 中心, map)`(`gauntlet.js:1593-1597`)の中心として渡す。`lost` の間も `update` は続くため、ズームアウトはこの点を中心に進む
@@ -1142,6 +1150,8 @@ function nearestActive(players, x, y) {
 - `Player.update` で `map.trymove` を試す方向ごとに、移動先の座標を使って重心とビューポートを計算し直し、**参加中かつ観戦中でない全員** の当たり判定(cbox)がそのビューポートに完全に収まるかを判定する
 - 収まらない方向への移動は行わない。既存の `SLIDE_DIRECTIONS`(斜め入力時に収まる方向へ滑る)はそのまま働く
 - 移動前の時点ですでに誰かが収まっていない場合(途中参加・ズーム直後など)は、「はみ出しの合計が増えない移動」を許可する(誰も動けなくなるのを防ぐ)
+- 判定式は1つにまとまる: `overflow(移動後) <= overflow(移動前)`。はみ出しは、各対象の cbox について x・y それぞれ `max(0, 画面の左 − cbox の左) + max(0, cbox の右 − 画面の右)` の合計
+- スロット順に動くため、後から動くプレイヤーは先に動いたプレイヤーの移動後の位置で判定する。フレームの最後の状態でも全員が収まる(移動前からはみ出していた救済中を除く。そのときもはみ出しは増えない)
 - 出口アニメーション中・レベル移動待ちのプレイヤーは自分では動かないが、カメラの対象には含む
 
 **ステップ3: 端の扱い**
