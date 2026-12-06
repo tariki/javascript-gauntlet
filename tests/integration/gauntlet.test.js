@@ -1,10 +1,11 @@
 'use strict';
-// 本物の gauntlet.js を vm で動かし、複数プレイヤーの振る舞い(PRD F1)と1人プレイの回帰を確かめる。
+// 本物の gauntlet.js を vm で動かし、複数プレイヤーの振る舞い(PRD F1)、ローカルの入力と途中参加(PRD F2)、
+// 1人プレイの回帰を確かめる。
 // DOM・音・見た目は確かめられないため、ブラウザでの手動確認(開発ガイドラインの手動回帰チェック)は別に行う。
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  TILE, START_TILE, DIR, startGame, advance, tileOf, movePlayer, treasurePixel, monsterPixel,
+  TILE, START_TILE, DIR, startGame, advance, tileOf, movePlayer, treasurePixel, monsterPixel, gamepad,
 } = require('../helpers/gauntlet-vm.js');
 
 /** vm の中の配列を、この realm の配列にする(deepEqual はプロトタイプの違いで一致しないため) */
@@ -31,13 +32,13 @@ describe('gauntlet.js(4人)', () => {
   });
 
   it('プレイヤーは他のプレイヤーを通り抜けられず、ぶつかっても出口扱いにならない', () => {
-    const { game } = startGame({ search: '?players=2&noautohurt=1' });
+    const { game, input } = startGame({ search: '?players=2&noautohurt=1' });
     const [p1, p2] = game.team.players;
     movePlayer(game, p2, p1.x + 3 * TILE, p1.y);
     const nlevel = game.map.nlevel;
-    p1.moveRight(true);
+    input.keyDown('ArrowRight');
     advance(game, 60);
-    p1.moveRight(false);
+    input.keyUp('ArrowRight');
     const c = p1.cbox;
     assert.ok(p1.x + c.x + c.w <= p2.x + c.x, `p1 ${p1.x} p2 ${p2.x}`);   // p2 の手前で止まる
     assert.ok(p2.x - p1.x < 3 * TILE, 'p1 は p2 に向かって進んだ');
@@ -89,7 +90,7 @@ describe('gauntlet.js(4人)', () => {
   });
 
   it('プレイヤーの射撃は他のプレイヤーをすり抜けて食料を壊し、スコアは入らない', () => {
-    const { game } = startGame({
+    const { game, input } = startGame({
       search: '?players=2&noautohurt=1',
       placements: [[16, 10, treasurePixel('FOOD1')]],
     });
@@ -99,7 +100,7 @@ describe('gauntlet.js(4人)', () => {
     const food = () => game.map.entities.filter((e) => e.treasure && e.active && e.type.health === 20);
     assert.equal(food().length, 1);
     p1.dir = DIR.RIGHT;
-    p1.fire(true);
+    input.keyDown('Space');
     advance(game, 30);
     assert.equal(food().length, 0, '食料が壊れる');
     assert.equal(p1.score, 0);
@@ -107,11 +108,11 @@ describe('gauntlet.js(4人)', () => {
   });
 
   it('プレイヤーの射撃は金貨を壊さない', () => {
-    const { game } = startGame({ search: '?noautohurt=1', placements: [[10, 14, treasurePixel('GOLD')]] });
+    const { game, input } = startGame({ search: '?noautohurt=1', placements: [[10, 14, treasurePixel('GOLD')]] });
     const [p1] = game.team.players;
     const gold = () => game.map.entities.filter((e) => e.treasure && e.active && e.type.score === 100);
     p1.dir = DIR.DOWN;
-    p1.fire(true);
+    input.keyDown('Space');
     advance(game, 30);
     assert.equal(gold().length, 1);
   });
@@ -129,7 +130,289 @@ describe('gauntlet.js(4人)', () => {
   });
 });
 
+/** 1フレーム進めて、キーを押す・離す(押下状態は次の update で読まれる) */
+function press(game, input, code) {
+  input.keyDown(code);
+  advance(game, 1);
+}
+function release(game, input, code) {
+  input.keyUp(code);
+  advance(game, 1);
+}
+
+const isNear = (p, x, y, tiles) => Math.abs(p.x - x) <= tiles * TILE && Math.abs(p.y - y) <= tiles * TILE;
+
+describe('gauntlet.js(ローカルの入力と途中参加)', () => {
+  it('キーボードの P1 と P2 は同時に別々のプレイヤーを操作する', () => {
+    const { game, input } = startGame({ search: '?noautohurt=1' });
+    const [p1] = game.team.players;
+    press(game, input, 'KeyF');
+    release(game, input, 'KeyF');
+    const p2 = game.team.players[1];
+    movePlayer(game, p1, 10 * TILE, 10 * TILE);
+    movePlayer(game, p2, 10 * TILE, 15 * TILE);
+    input.keyDown('ArrowRight');
+    input.keyDown('KeyA');
+    advance(game, 20);
+    assert.ok(p1.x > 10 * TILE, `p1 は右へ ${p1.x}`);
+    assert.ok(p2.x < 10 * TILE, `p2 は左へ ${p2.x}`);
+    assert.equal(p1.y, 10 * TILE);
+    assert.equal(p2.y, 15 * TILE);
+  });
+
+  it('プレイ中にキーボード P2 の F で、次のキャラクターが初期値で開始地点の近くに途中参加する', () => {
+    const { game, input } = startGame({ search: '?noautohurt=1' });
+    const [p1] = game.team.players;
+    p1.addscore(500);
+    press(game, input, 'KeyF');
+    const p2 = game.team.players[1];
+    assert.equal(p2.joined, true);
+    assert.equal(p2.type.name, 'valkyrie');
+    assert.equal(p2.controller, game.input.keyboard.P2);
+    assert.deepEqual([p2.health, p2.score, p2.keys, p2.potions], [p2.type.health, 0, 0, 0]);
+    assert.ok(isNear(p2, p1.x, p1.y, 1), `${tileOf(p1)} の近く: ${tileOf(p2)}`);
+    assert.notEqual(tileOf(p2), tileOf(p1));
+    release(game, input, 'KeyF');
+    press(game, input, 'KeyF');
+    assert.equal(game.team.players[2].joined, false, '割り当て済みの P2 の F は射撃で、参加にならない');
+  });
+
+  it('途中参加したプレイヤーは、操作可能なプレイヤーの重心の近くに出現する', () => {
+    const { game, input } = startGame({ search: '?noautohurt=1' });
+    const [p1] = game.team.players;
+    movePlayer(game, p1, 20 * TILE, 20 * TILE);
+    press(game, input, 'KeyF');
+    assert.ok(isNear(game.team.players[1], 20 * TILE, 20 * TILE, 1), tileOf(game.team.players[1]));
+  });
+
+  it('ゲームパッドの Start で途中参加し、スティックで移動、A で射撃、B を離すとポーションを使う', () => {
+    const { game, input } = startGame({ search: '?noautohurt=1' });
+    input.setGamepad(gamepad({ index: 0, pressed: [9] }));
+    advance(game, 1);
+    const p2 = game.team.players[1];
+    assert.equal(p2.joined, true);
+    assert.equal(p2.controller.kind, 'gamepad');
+    movePlayer(game, p2, 15 * TILE, 15 * TILE);
+    input.setGamepad(gamepad({ index: 0, axes: [0, 0.9] }));
+    advance(game, 10);
+    assert.ok(p2.y > 15 * TILE, `下へ ${p2.y}`);
+    input.setGamepad(gamepad({ index: 0, pressed: [0] }));   // (射撃中は移動しない既存の仕様のため、移動と分けて確かめる)
+    advance(game, 1);
+    assert.equal(p2.firing, true);
+    p2.potions = 1;
+    input.setGamepad(gamepad({ index: 0, pressed: [1] }));
+    advance(game, 1);
+    assert.equal(p2.potions, 1, '押しただけでは使わない');
+    input.setGamepad(gamepad({ index: 0 }));
+    advance(game, 1);
+    assert.equal(p2.potions, 0, '離したときに使う');
+  });
+
+  it('最大4人まで参加でき、5台目の参加は無視される', () => {
+    const { game, input } = startGame({ search: '?noautohurt=1' });
+    press(game, input, 'KeyF');
+    for (let index = 0; index < 3; index++) input.setGamepad(gamepad({ index, id: 'Same Pad', pressed: [9] }));
+    advance(game, 1);
+    const players = game.team.players;
+    assert.deepEqual(map(players, (p) => p.joined), [true, true, true, true]);
+    assert.deepEqual(map(players, (p) => p.type.name), ['warrior', 'valkyrie', 'wizard', 'elf']);
+    assert.equal(new Set(map(players, tileOf)).size, 4);
+    assert.equal(players[3].controller.index, 1, '同じ機種でも index で区別する');
+  });
+
+  it('標準配置でないゲームパッドは使わない', () => {
+    const { game, input } = startGame();
+    input.setGamepad(gamepad({ index: 0, mapping: '', pressed: [9] }));
+    advance(game, 1);
+    assert.equal(game.team.players[1].joined, false);
+  });
+
+  it('ゲームパッドが外れたプレイヤーは入力なしとして残り、つなぎ直すと同じプレイヤーを操作する', () => {
+    const { game, input } = startGame({ search: '?noautohurt=1' });
+    input.setGamepad(gamepad({ index: 0, id: 'Pad A', pressed: [9] }));
+    advance(game, 1);
+    const p2 = game.team.players[1];
+    input.setGamepad(gamepad({ index: 0, id: 'Pad A', pressed: [0] }));
+    advance(game, 1);
+    assert.equal(p2.firing, true);
+    input.removeGamepad(0);
+    advance(game, 1);
+    assert.equal(p2.joined, true, '離脱しない');
+    assert.equal(p2.firing, false, '入力なし');
+    input.setGamepad(gamepad({ index: 2, id: 'Pad A', pressed: [0] }));   // 別の index でつなぎ直す
+    advance(game, 1);
+    assert.equal(p2.firing, true);
+    assert.equal(game.team.players[2].joined, false);
+  });
+
+  it('ゲームパッドの B を押したまま外れても、ポーションを使わない', () => {
+    const { game, input } = startGame();
+    input.setGamepad(gamepad({ index: 0, pressed: [9] }));
+    advance(game, 1);
+    const p2 = game.team.players[1];
+    p2.potions = 1;
+    input.setGamepad(gamepad({ index: 0, pressed: [1] }));
+    advance(game, 1);
+    input.removeGamepad(0);
+    advance(game, 2);
+    assert.equal(p2.potions, 1);
+  });
+
+  it('同じ機種の2台のうち1台を抜いて別の index でつなぎ直しても、もう1台の割り当ては変わらない', () => {
+    const { game, input } = startGame({ search: '?noautohurt=1' });
+    input.setGamepad(gamepad({ index: 0, id: 'Same', pressed: [9] }));
+    input.setGamepad(gamepad({ index: 1, id: 'Same', pressed: [9] }));
+    advance(game, 1);
+    const [, p2, p3] = game.team.players;
+    input.removeGamepad(0);
+    advance(game, 1);
+    input.setGamepad(gamepad({ index: 2, id: 'Same', pressed: [0] }));   // 抜いた方を index 2 でつなぎ直す
+    input.setGamepad(gamepad({ index: 1, id: 'Same' }));
+    advance(game, 1);
+    assert.equal(p2.firing, true, '抜いた方は元のプレイヤーに戻る');
+    assert.equal(p3.firing, false);
+    assert.equal(game.team.players[3].joined, false);
+  });
+
+  it('保留中にゲームパッドが外れたら、playing に戻っても参加しない', () => {
+    const { game, input } = startGame();
+    game.help('test');
+    input.setGamepad(gamepad({ index: 0, pressed: [9] }));
+    advance(game, 1);
+    input.removeGamepad(0);
+    game.resume();
+    advance(game, 1);
+    assert.equal(game.team.players[1].joined, false);
+  });
+
+  it('メニューでゲームパッドの Start を押すと、そのゲームパッドの Warrior で開始する', () => {
+    const { game, input } = startGame({ menu: true });
+    assert.equal(game.current, 'menu');
+    input.setGamepad(gamepad({ index: 0, pressed: [9] }));
+    advance(game, 1);
+    assert.equal(game.current, 'playing');
+    const [p1] = game.team.players;
+    assert.equal(p1.type.name, 'warrior');
+    assert.equal(p1.controller.kind, 'gamepad');
+    assert.equal(game.team.players[1].joined, false);
+    press(game, input, 'Space');
+    assert.equal(p1.firing, false, 'キーボード P1 は割り当てられない');
+  });
+
+  it('メニューでキーボード P2 の F を押しても開始しない', () => {
+    const { game, input } = startGame({ menu: true });
+    press(game, input, 'KeyF');
+    assert.equal(game.current, 'menu');
+  });
+
+  it('ヘルプ表示中の参加は保留され、playing に戻ってから参加する', () => {
+    const { game, input } = startGame();
+    game.help('test');
+    press(game, input, 'KeyF');
+    assert.equal(game.team.players[1].joined, false);
+    game.resume();
+    advance(game, 1);
+    assert.equal(game.team.players[1].joined, true);
+  });
+
+  it('レベル移動中の参加は、次のレベルが始まってから開始地点の近くに参加する', () => {
+    const { game, input } = startGame();
+    const [p1] = game.team.players;
+    p1.exit({ x: 20 * TILE, y: 20 * TILE, type: { speed: 180, fpf: 2 } });
+    press(game, input, 'KeyF');
+    assert.equal(game.team.players[1].joined, false);
+    advance(game, 200);
+    const p2 = game.team.players[1];
+    assert.equal(p2.joined, true);
+    assert.ok(isNear(p2, START_TILE.tx * TILE, START_TILE.ty * TILE, 1), tileOf(p2));
+  });
+});
+
 describe('gauntlet.js(1人プレイの回帰)', () => {
+  it('ポーションは Enter を離したときに1回だけ使う', () => {
+    const { game, input } = startGame();
+    const [p1] = game.team.players;
+    p1.potions = 2;
+    press(game, input, 'Enter');
+    advance(game, 5);
+    assert.equal(p1.potions, 2);
+    release(game, input, 'Enter');
+    advance(game, 5);
+    assert.equal(p1.potions, 1);
+  });
+
+  it('Enter を押したままフォーカスを失う・ページを隠すと、ポーションは使わない', () => {
+    const { game, input } = startGame();
+    const [p1] = game.team.players;
+    p1.potions = 2;
+    for (const lose of [input.blur, input.hide]) {
+      press(game, input, 'Enter');
+      lose();
+      advance(game, 1);
+      input.keyUp('Enter');
+      advance(game, 1);
+    }
+    assert.equal(p1.potions, 2);
+  });
+
+  it('ヘルプを Enter で閉じても(離したのと同時に playing に戻る)、ポーションを使わない', () => {
+    const { game, input } = startGame();
+    const [p1] = game.team.players;
+    p1.potions = 1;
+    press(game, input, 'Enter');
+    game.help('test');
+    advance(game, 1);
+    input.keyUp('Enter');   // 同じ keyup で Game.Key がヘルプを閉じる(cfg.keys の help の RETURN)
+    game.resume();
+    advance(game, 2);
+    assert.equal(p1.potions, 1);
+  });
+
+  it('プレイ中は矢印キー・Space の既定動作(スクロール)を止め、メニューでは止めない', () => {
+    const { game, input } = startGame();
+    assert.equal(input.keyDown('ArrowDown').defaultPrevented, true);
+    assert.equal(input.keyDown('Space').defaultPrevented, true);
+    assert.equal(input.keyDown('KeyQ').defaultPrevented, false, 'ゲームで使わないキーは止めない');
+    game.team.players[0].hurt(10000, game.team.players[0], true);
+    game.finish();
+    assert.equal(game.current, 'menu');
+    assert.equal(input.keyDown('ArrowDown').defaultPrevented, false);
+  });
+
+  it('テンキーの Enter でもポーションを使う', () => {
+    const { game, input } = startGame();
+    const [p1] = game.team.players;
+    p1.potions = 1;
+    press(game, input, 'NumpadEnter');
+    release(game, input, 'NumpadEnter');
+    assert.equal(p1.potions, 0);
+  });
+
+  it('Ctrl / Cmd 付きのキーはゲームで使わず、ブラウザの操作を止めない', () => {
+    const { game, input } = startGame({ search: '?noautohurt=1' });
+    press(game, input, 'KeyF');
+    const p2 = game.team.players[1];
+    release(game, input, 'KeyF');
+    assert.equal(input.keyDown('KeyF', { ctrlKey: true }).defaultPrevented, false);
+    advance(game, 1);
+    assert.equal(p2.firing, false);
+    input.keyDown('KeyW', { metaKey: true });
+    advance(game, 1);
+    assert.equal(p2.moving.up, false);
+  });
+
+  it('矢印キーを離すと止まる', () => {
+    const { game, input } = startGame({ search: '?noautohurt=1' });
+    const [p1] = game.team.players;
+    press(game, input, 'ArrowDown');
+    advance(game, 5);
+    release(game, input, 'ArrowDown');
+    const y = p1.y;
+    advance(game, 5);
+    assert.ok(y > START_TILE.ty * TILE);
+    assert.equal(p1.y, y);
+  });
+
   it('1人目だけが参加する', () => {
     const { game } = startGame();
     assert.deepEqual(map(game.team.players, (p) => p.joined), [true, false, false, false]);

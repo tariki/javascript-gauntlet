@@ -76,7 +76,8 @@ javascript-gauntlet/
 | `collision.js` | ロジック | ○ | `Map.occupied` でプレイヤーとの判定を飛ばす条件(`skipPlayer`。武器のすり抜け・重なり済みの相手・マップ外)、射撃で宝が壊れるかの判定(`destroysTreasure`) |
 | `camera.js` | ロジック | ○ | 重心計算とクランプ(`viewFor`)、移動後に全員が画面に収まるかの判定(`fitsAfterMove`) |
 | `spawn.js` | ロジック | ○ | 空きマス探索(`findFreeSpot` の計算部分) |
-| `input-state.js` | ロジック | ○ | キー状態 → `PlayerInput` の合成、ビットフラグ変換、ポーションの「離した」検出、ゲームパッドの不感帯処理 |
+| `input-state.js` | ロジック | ○ | キー状態 → `PlayerInput` の合成、ビットフラグ変換、ポーションの「離した」検出、ゲームパッドの不感帯処理、再接続したゲームパッドの割り当ての探索 |
+| `join.js` | ロジック | ○ | ローカルの途中参加の判定(`decide`: 受け付ける・保留・拒否)、空きスロット、出現の基準位置(`joinOrigin`) |
 | `cue-buffer.js` | ネットワーク | ○ | `CueBuffer`: Cue の蓄積、同じ `sound` の統合、255件の上限処理、繰り越し |
 | `net.js` | ネットワーク | ○ | ポート `game.net` の既定実装 `NullNet`(ローカル用。何もしない)。`HostNet` / `GuestNet` は各セッションが提供する |
 | `snapshot-builder.js` | ネットワーク | ○ | プレイヤー・エンティティ・ビューポートを、事前確保したバッファへ直接書き込む(エンティティ上限と優先順位、Cue の繰り越しと重複排除を含む) |
@@ -101,7 +102,7 @@ javascript-gauntlet/
 | `interpolator.js` | `Coop.Interpolator` | `player-view-adapter.js` | `Coop.PlayerViewAdapter` |
 | `perf.js` | `Coop.Perf` | `input-manager.js` | `Coop.InputManager` |
 | `host-session.js` | `Coop.HostSession` | `guest-session.js` | `Coop.GuestSession` |
-| `lobby-view.js` | `Coop.LobbyView` | | |
+| `lobby-view.js` | `Coop.LobbyView` | `join.js` | `Coop.Join` |
 
 **モジュール形式**: `docs/architecture.md` の「モジュール形式」に従う(ブラウザでは `Coop.*`、Node.js では `module.exports`)。
 
@@ -127,6 +128,7 @@ javascript-gauntlet/
 <script src="js/coop/camera.js?v=1"></script>
 <script src="js/coop/spawn.js?v=1"></script>
 <script src="js/coop/input-state.js?v=1"></script>
+<script src="js/coop/join.js?v=1"></script>
 <script src="js/coop/cue-buffer.js?v=1"></script>
 <script src="js/coop/net.js?v=1"></script>
 <script src="js/coop/snapshot-builder.js?v=1"></script>
@@ -210,6 +212,7 @@ tests/
 │   │   ├── camera.test.js
 │   │   ├── spawn.test.js
 │   │   ├── input-state.test.js
+│   │   ├── join.test.js
 │   │   ├── cue-buffer.test.js
 │   │   ├── net.test.js
 │   │   ├── snapshot-builder.test.js
