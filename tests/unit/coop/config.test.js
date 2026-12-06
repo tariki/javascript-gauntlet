@@ -10,6 +10,11 @@ describe('Coop.config', () => {
     assert.deepEqual(Object.assign({}, config.VIEWPORT), { TW: 24, TH: 24 });
   });
 
+  it('UI の通知は2秒分のフレーム数である', () => {
+    assert.deepEqual(Object.assign({}, config.UI), { NOTICE_FRAMES: 120 });
+    assert.ok(Object.isFrozen(config.UI));
+  });
+
   it('TEAM は機能設計書の値で、無敵時間は2秒分のフレーム数である', () => {
     assert.deepEqual(Object.assign({}, config.TEAM), {
       INITIAL_LIVES: 5,

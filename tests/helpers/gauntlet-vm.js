@@ -18,7 +18,7 @@ const SCRIPTS = [
   'game/base.js', 'game/game.js', 'game/pubsub.js', 'game/key.js', 'game/math.js',
   'game/vendor/state-machine.js',
   'coop/config.js', 'coop/team-rules.js', 'coop/targeting.js', 'coop/collision.js', 'coop/camera.js', 'coop/spawn.js',
-  'coop/input-state.js', 'coop/join.js', 'coop/input-manager.js',
+  'coop/input-state.js', 'coop/join.js', 'coop/input-manager.js', 'coop/scoreboard-state.js',
   'gauntlet.js',
 ];
 
@@ -200,6 +200,14 @@ function advance(game, frames, clock) {
   for (let n = 0; n < frames; n++) game.update(++counter.frame);
 }
 
+/**
+ * game.draw を1回呼ぶ(描画先はスタブ。スコアボードの表示の更新を確かめる用)。
+ * @param {object} game
+ */
+function draw(game) {
+  game.draw(createDomStub(), 0);
+}
+
 /** @returns {string} エンティティがいるタイル('tx,ty') */
 function tileOf(entity) {
   return `${Math.floor(entity.x / TILE)},${Math.floor(entity.y / TILE)}`;
@@ -219,5 +227,5 @@ function movePlayer(game, player, x, y) {
 
 module.exports = {
   TILE, START_TILE, DIR: { RIGHT: 2, DOWN: 4 },
-  startGame, advance, tileOf, movePlayer, treasurePixel, monsterPixel, gamepad,
+  startGame, advance, draw, tileOf, movePlayer, treasurePixel, monsterPixel, gamepad,
 };

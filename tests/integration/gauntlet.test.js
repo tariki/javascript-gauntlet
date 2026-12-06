@@ -5,7 +5,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  TILE, START_TILE, DIR, startGame, advance, tileOf, movePlayer, treasurePixel, monsterPixel, gamepad,
+  TILE, START_TILE, DIR, startGame, advance, draw, tileOf, movePlayer, treasurePixel, monsterPixel, gamepad,
 } = require('../helpers/gauntlet-vm.js');
 
 /** vm の中の配列を、この realm の配列にする(deepEqual はプロトタイプの違いで一致しないため) */
@@ -806,5 +806,96 @@ describe('gauntlet.js(チーム残機・復活・出口)', () => {
     assert.deepEqual(map([p1, p2, p3], (p) => p.frozen), [false, false, false]);
     assert.equal(p3.spectating, true);
     assert.equal(p3.visible(), false);
+  });
+});
+
+describe('gauntlet.js(スコアボード)', () => {
+  const slots = (game) => Array.from(game.scoreboard.slots);
+
+  it('ゲーム中、参加中の枠は値を表示し、空いている枠は PRESS START。メニューに戻ると元の表示に戻る', () => {
+    const { game } = startGame({ search: '?lives=0' });
+    draw(game);
+    assert.deepEqual(slots(game), ['playing', 'join', 'join', 'join']);
+    game.team.players[0].hurt(10000, game.team.players[0], true);
+    game.finish();
+    assert.deepEqual(slots(game), ['none', 'none', 'none', 'none']);
+  });
+
+  it('開始した時点で(最初のレベルの読み込み中・描画の前でも)枠が切り替わり、2回目のゲームでも同じ', () => {
+    const { game } = startGame({ search: '?lives=0' });
+    assert.deepEqual(slots(game), ['playing', 'join', 'join', 'join'], 'draw の前');
+    game.team.players[0].hurt(10000, game.team.players[0], true);
+    game.finish();
+    assert.deepEqual(slots(game), ['none', 'none', 'none', 'none']);
+    game.cfg.keys[0].action.call(game);   // もう一度メニューで 1 キー
+    assert.deepEqual(slots(game), ['playing', 'join', 'join', 'join']);
+  });
+
+  it('途中参加で値の表示に、観戦で SPECTATING に、復活で値の表示に戻る', () => {
+    const { game, input } = startGame({ search: '?noautohurt=1&lives=0' });
+    press(game, input, 'KeyF');
+    draw(game);
+    assert.deepEqual(slots(game), ['playing', 'playing', 'join', 'join']);
+    const [p1, p2] = game.team.players;
+    p2.hurt(10000, p2, true);
+    draw(game);
+    assert.equal(slots(game)[1], 'spectating');
+    assert.equal(p2.vweak, false, '観戦中は体力0でも点滅しない');
+    p1.addscore(10000);
+    advance(game, 1);
+    draw(game);
+    assert.equal(slots(game)[1], 'playing');
+  });
+
+  it('チーム残機の表示が残機の数に追従する', () => {
+    const { game } = startGame({ search: '?noautohurt=1' });
+    draw(game);
+    assert.equal(game.scoreboard.vlives, 5);
+    const [p1] = game.team.players;
+    p1.hurt(10000, p1, true);
+    draw(game);
+    assert.equal(game.scoreboard.vlives, 4);
+  });
+
+  it('残機が増えると「EXTRA LIFE!」を2秒間表示する(上限で増えないときは表示しない)', () => {
+    const { game } = startGame({ search: '?noautohurt=1&lives=8' });
+    const [p1] = game.team.players;
+    p1.addscore(10000);
+    assert.equal(game.scoreboard.vnotice, 'EXTRA LIFE!');
+    advance(game, 119);
+    assert.equal(game.scoreboard.vnotice, 'EXTRA LIFE!');
+    advance(game, 1);
+    assert.equal(game.scoreboard.vnotice, null);
+    p1.addscore(10000);
+    assert.equal(game.team.lives, 9);
+    assert.equal(game.scoreboard.vnotice, null, '上限のときは増えないので表示しない');
+  });
+
+  it('ゲームが終わると通知を消す', () => {
+    const { game } = startGame({ search: '?noautohurt=1&lives=0' });
+    const [p1] = game.team.players;
+    p1.addscore(10000);
+    p1.hurt(10000, p1, true);   // 増えた残機で復活する
+    p1.invulnerableFrames = 0;
+    p1.hurt(10000, p1, true);
+    assert.equal(game.current, 'lost');
+    assert.equal(game.scoreboard.vnotice, 'EXTRA LIFE!');
+    game.finish();
+    assert.equal(game.scoreboard.vnotice, null);
+  });
+
+  it('ハイスコアはどのプレイヤーでも更新でき、1人が離脱しても点滅は止まらない(全員の離脱で止まる)', () => {
+    const { game } = startGame({ search: '?players=2&noautohurt=1&lives=0' });
+    const [p1, p2] = game.team.players;
+    p2.addscore(game.scoreboard.high.score + 100);
+    for (let n = 0; n < 100; n++) draw(game);   // (表示のスコアは少しずつ増える)
+    assert.equal(game.scoreboard.high.who, 'valkyrie');
+    assert.equal(game.scoreboard.high.active, true);
+    game.saveHighScore();
+    assert.deepEqual([game.storage['gauntlet.score'], game.storage['gauntlet.who']], [p2.score, 'valkyrie'], 'ブラウザに1件保存する');
+    p2.leave();
+    assert.equal(game.scoreboard.high.active, true, '他の人が遊んでいる間は点滅を続ける');
+    p1.leave();
+    assert.equal(game.scoreboard.high.active, false);
   });
 });

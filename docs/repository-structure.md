@@ -82,6 +82,7 @@ javascript-gauntlet/
 | `net.js` | ネットワーク | ○ | ポート `game.net` の既定実装 `NullNet`(ローカル用。何もしない)。`HostNet` / `GuestNet` は各セッションが提供する |
 | `snapshot-builder.js` | ネットワーク | ○ | プレイヤー・エンティティ・ビューポートを、事前確保したバッファへ直接書き込む(エンティティ上限と優先順位、Cue の繰り越しと重複排除を含む) |
 | `interpolator.js` | ネットワーク | ○ | スナップショットのリングバッファと線形補間(`tick` を時間軸に、`gen` と移動量の閾値で補間を打ち切る) |
+| `scoreboard-state.js` | プレゼンテーション | ○ | スコアボードの枠の状態(`slotState`: 未参加・参加中・観戦中と、画面の種類 menu / local / online から決める)、状態ごとのクラスと文言(`VIEW`)、一定フレームだけ表示する通知(`Notice`)。DOM への反映は `gauntlet.js` の `Scoreboard` |
 | `player-view-adapter.js` | プレゼンテーション | ○ | ゲスト用。`PlayerView` を既存の `Scoreboard` / `Render.player` が読める形に包む。スロットごとの作業用キャンバスは、コンストラクタで受け取った生成関数で作る(`gauntlet.js` は `Game.createCanvas` を渡す。`document` に直接依存しない) |
 | `perf.js` | 計測 | ○ | `Coop.Perf`: `?perf=1` のときだけ使う集計(1秒ごとの描画回数・`update` 回数、rAF ごとの処理時間の p95、スナップショットの生成時間、入力反映の遅延)。値は `gauntlet.js` の `game.onstats` とセッションから受け取る |
 | `input-manager.js` | 入力 | × | `InputManager`: キーボード2スキーム・Gamepad API・リモート入力の管理 |
@@ -103,6 +104,7 @@ javascript-gauntlet/
 | `perf.js` | `Coop.Perf` | `input-manager.js` | `Coop.InputManager` |
 | `host-session.js` | `Coop.HostSession` | `guest-session.js` | `Coop.GuestSession` |
 | `lobby-view.js` | `Coop.LobbyView` | `join.js` | `Coop.Join` |
+| `scoreboard-state.js` | `Coop.ScoreboardState` | | |
 
 **モジュール形式**: `docs/architecture.md` の「モジュール形式」に従う(ブラウザでは `Coop.*`、Node.js では `module.exports`)。
 
@@ -136,6 +138,7 @@ javascript-gauntlet/
 <script src="js/coop/player-view-adapter.js?v=1"></script>
 <script src="js/coop/perf.js?v=1"></script>
 <script src="js/coop/input-manager.js?v=1"></script>
+<script src="js/coop/scoreboard-state.js?v=1"></script>
 <script src="js/coop/host-session.js?v=1"></script>
 <script src="js/coop/guest-session.js?v=1"></script>
 <script src="js/coop/lobby-view.js?v=1"></script>
