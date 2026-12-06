@@ -344,7 +344,7 @@ PRD F4 のチーム残機ルールを TeamRules として実装した。
 - テストは `tests/` の下に、対象のパスに対応させて置く: `src/client/js/coop/team-rules.js` → `tests/unit/coop/team-rules.test.js`、`src/server/room-manager.js` → `tests/unit/server/room-manager.test.js`。中継サーバーとクライアントを組み合わせるテストは `tests/integration/[機能].test.js`
 - ファイル名は `[テスト対象ファイル名].test.js`。`npm test` は `tests/**/*.test.js` だけを実行する(`tests/helpers/` のファクトリなどは `.test.js` を付けない)
 - `src/client/js/gauntlet.js` のロジックにはユニットテストを書かない(ルールは `js/coop/` に切り出してテストする)。例外は次の3つ(詳細は `docs/repository-structure.md` の「tests/」節):
-  - `tests/integration/gauntlet.test.js`: 本物の `gauntlet.js` を `vm` で動かし(DOM・Canvas・音はスタブ、レベルは合成したピクセル。`tests/helpers/gauntlet-vm.js`)、複数プレイヤーの配置・衝突・追跡・射撃・出口・死亡、偽のキーイベントとゲームパッドによる入力と途中参加(`input-manager.js` もここで動かす)、1人プレイの回帰を確かめる。`gauntlet.js` の振る舞いを変えたらここにシナリオを足す。見た目・音・操作感は確かめられないため、手動回帰チェックは引き続き行う
+  - `tests/integration/gauntlet.test.js`: 本物の `gauntlet.js` を `vm` で動かし(DOM・Canvas・音はスタブ、レベルは合成したピクセル。`tests/helpers/gauntlet-vm.js`)、複数プレイヤーの配置・衝突・追跡・射撃・出口・死亡、偽のキーイベントとゲームパッドによる入力と途中参加(`input-manager.js` もここで動かす)、共有カメラ(`startGame` の `tw` / `th` で画面より広いマップを作る)、1人プレイの回帰を確かめる。`gauntlet.js` の振る舞いを変えたらここにシナリオを足す。見た目・音・操作感は確かめられないため、手動回帰チェックは引き続き行う
   - `tests/unit/coop/state-machine.test.js`: `gauntlet.js` の `cfg.state`(状態遷移の定義)を `vm` で読み出し、遷移表どおりかを検査する
   - `tests/unit/coop/index-html.test.js`: `index.html` の `src` を持つ全 `<script>` に `?v=<PROTOCOL_VERSION>` が付いているか、`js/coop/` のファイルの読み込み漏れがないかを検査する
 - `scripts/build-assets.js` のテストは `tests/unit/scripts/build-assets.test.js`

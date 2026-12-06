@@ -551,8 +551,8 @@ Gauntlet = function() {
           if (p.joined)
             p.update(frame, p, this.map, this.viewport);
         }
-        this.map.update(      frame, null,                this.map, this.viewport); // (entities no longer use the player argument - monsters choose their own target)
-        this.viewport.update( frame, this.cameraTarget(), this.map, this.viewport);
+        this.map.update(      frame, null, this.map, this.viewport); // (entities no longer use the player argument - monsters choose their own target)
+        this.viewport.update( frame, null, this.map, this.viewport); // (shared camera follows all the players - PRD F3)
       }
     },
 
@@ -586,15 +586,6 @@ Gauntlet = function() {
         }
       }
       this.debugHeap(frame);
-    },
-
-    cameraTarget: function() { // the first player still on the map, in slot order (shared camera is PRD F3)
-      var n, players = this.team.players;
-      for(n = 0 ; n < players.length ; n++) {
-        if (players[n].visible())
-          return players[n];
-      }
-      return players[0];
     },
 
     //------------------------
@@ -750,7 +741,7 @@ Gauntlet = function() {
     },
 
     checkCoopConfig: function() {
-      if ((typeof Coop === 'undefined') || !Coop.config || !Coop.Targeting || !Coop.Collision || !Coop.Spawn || !Coop.InputState || !Coop.Join || !Coop.InputManager)
+      if ((typeof Coop === 'undefined') || !Coop.config || !Coop.Targeting || !Coop.Collision || !Coop.Camera || !Coop.Spawn || !Coop.InputState || !Coop.Join || !Coop.InputManager)
         throw new Error("js/coop/*.js must be loaded before js/gauntlet.js (see index.html)");
       var config = Coop.config;
       if ((config.FPS !== FPS) || (config.TILE !== TILE) || (config.VIEWPORT.TW !== VIEWPORT.TW) || (config.VIEWPORT.TH !== VIEWPORT.TH))
@@ -1503,6 +1494,8 @@ Gauntlet = function() {
 
       for(d = 0, dmax = directions.length ; d < dmax ; d++) {
         dir = directions[d];
+        if (!this.fitsOnScreen(dir, map, viewport))
+          continue; // shared camera: dont move anybody off screen (PRD F3) - try the next (slide) direction instead
         collision = map.trymove(this, dir, this.type.speed);
         if (collision)
           publish(EVENT.PLAYER_COLLIDE, this, collision); // if we collided with something, publish event and then try next available direction...
@@ -1510,6 +1503,13 @@ Gauntlet = function() {
           return; // ... otherwise we moved, so we're done trying
       }
 
+    },
+
+    fitsOnScreen: function(dir, map, viewport) { // would moving in dir keep every player on screen? (same target position as map.trymove)
+      var speed = this.type.speed,
+          nx    = this.x + (isLeft(dir) ? -speed : isRight(dir) ? speed : 0),
+          ny    = this.y + (isUp(dir)   ? -speed : isDown(dir)  ? speed : 0);
+      return Coop.Camera.fitsAfterMove(game.team.players, this.slot, nx, ny, map.w, map.h, viewport.w, viewport.h);
     },
 
     collect: function(treasure) {
@@ -1789,12 +1789,15 @@ Gauntlet = function() {
   var Viewport = Class.create({
 
     initialize: function() {
+      this.focus = { x: 0, y: 0 }; // the last valid centroid of the players (kept while nobody is on the map, e.g. zooming out after the game is lost)
       subscribe(EVENT.START_LEVEL, this.onStartLevel.bind(this));
     },
 
     onStartLevel: function(map) {
       this.size(VIEWPORT.TW, map);
-      this.center(map.start, map);
+      this.focus.x = map.start.x;
+      this.focus.y = map.start.y;
+      this.center(this.focus, map);
       this.zoomingout = false;
     },
 
@@ -1807,8 +1810,7 @@ Gauntlet = function() {
     },
 
     move: function(x, y, map) {
-      this.x = Game.Math.minmax(x, 0, map.w - this.w - 1);
-      this.y = Game.Math.minmax(y, 0, map.h - this.h - 1);
+      Coop.Camera.clamp(x, y, map.w, map.h, this.w, this.h, this); // (shared with Coop.Camera.fitsAfterMove, so both agree on where the screen is)
     },
 
     size: function(tw, map) {
@@ -1828,10 +1830,11 @@ Gauntlet = function() {
       this.zoomingout = on
     },
 
-    update: function(frame, player, map, viewport) {
-      this.center(player, map);
+    update: function(frame, player, map, viewport) { // shared camera: follow the centroid of every player on the map (PRD F3)
+      Coop.Camera.centroid(game.team.players, -1, 0, 0, this.focus); // (unchanged if nobody is on the map)
+      this.center(this.focus, map);
       if (this.zoomingout)
-        this.zoom(1/TILE, player, map);
+        this.zoom(1/TILE, this.focus, map);
     }
 
   });

@@ -17,7 +17,7 @@ const JS_DIR = path.resolve(__dirname, '../../src/client/js');
 const SCRIPTS = [
   'game/base.js', 'game/game.js', 'game/pubsub.js', 'game/key.js', 'game/math.js',
   'game/vendor/state-machine.js',
-  'coop/config.js', 'coop/targeting.js', 'coop/collision.js', 'coop/spawn.js',
+  'coop/config.js', 'coop/targeting.js', 'coop/collision.js', 'coop/camera.js', 'coop/spawn.js',
   'coop/input-state.js', 'coop/join.js', 'coop/input-manager.js',
   'gauntlet.js',
 ];
@@ -81,21 +81,23 @@ function gamepad(options) {
 }
 
 /**
- * 外周が壁で、START_TILE に開始地点がある 30×30 のレベルを、RGBA のピクセル列で作る。
+ * 外周が壁で、START_TILE に開始地点があるレベル(既定 30×30)を、RGBA のピクセル列で作る。
  * @param {Array<[number, number, number]>} placements - [tx, ty, ピクセル値]
+ * @param {number} tw - 幅(タイル)
+ * @param {number} th - 高さ(タイル)
  * @returns {number[]}
  */
-function buildLevel(placements) {
+function buildLevel(placements, tw, th) {
   const grid = [];
-  for (let ty = 0; ty < LEVEL_TH; ty++) {
-    for (let tx = 0; tx < LEVEL_TW; tx++) {
-      const border = tx === 0 || ty === 0 || tx === LEVEL_TW - 1 || ty === LEVEL_TH - 1;
+  for (let ty = 0; ty < th; ty++) {
+    for (let tx = 0; tx < tw; tx++) {
+      const border = tx === 0 || ty === 0 || tx === tw - 1 || ty === th - 1;
       grid.push(border ? PIXEL.WALL : PIXEL.FLOOR);
     }
   }
-  grid[START_TILE.tx + START_TILE.ty * LEVEL_TW] = PIXEL.START;
+  grid[START_TILE.tx + START_TILE.ty * tw] = PIXEL.START;
   for (const placement of placements) {
-    grid[placement[0] + placement[1] * LEVEL_TW] = placement[2];
+    grid[placement[0] + placement[1] * tw] = placement[2];
   }
   const data = [];
   for (const pixel of grid) data.push((pixel >> 16) & 0xFF, (pixel >> 8) & 0xFF, pixel & 0xFF, 255);
@@ -111,16 +113,19 @@ function monsterPixel(name) { return PIXEL.MONSTER | (MONSTER_INDEX[name] << 4);
 /**
  * gauntlet.js を読み込み、メニューで 1 キー(Warrior)を押してゲームを開始する。
  *
- * @param {{ search?: string, placements?: Array<[number, number, number]>, nlevel?: number, menu?: boolean }} [options]
+ * @param {{ search?: string, placements?: Array<[number, number, number]>, nlevel?: number, menu?: boolean,
+ *           tw?: number, th?: number }} [options]
  *   search: URL のクエリ(例: '?players=4')、placements: レベルに置く物、nlevel: 開始するレベル番号、
- *   menu: 真ならメニューのまま返す(1 キーを押さない)
+ *   menu: 真ならメニューのまま返す(1 キーを押さない)、tw / th: レベルの大きさ(タイル。既定 30×30)
  * @returns {{ game: object, sandbox: object, input: object }}
  *   input: 偽のキーボード・マウス・ゲームパッドの操作(keyDown / keyUp / mouseDown / blur / hide / setGamepad / removeGamepad)
  */
 function startGame(options) {
   const opts = options || {};
   const stub = createDomStub();
-  const pixels = buildLevel(opts.placements || []);
+  const levelTW = opts.tw || LEVEL_TW;
+  const levelTH = opts.th || LEVEL_TH;
+  const pixels = buildLevel(opts.placements || [], levelTW, levelTH);
   const documentTarget = createEventTarget();
   const windowTarget = createEventTarget();
   const pads = [null, null, null, null];
@@ -164,7 +169,7 @@ function startGame(options) {
 
   const game = sandbox.Gauntlet();
   game.run({ start() {}, setSize() {}, canvas: { fade() {} } });
-  for (const level of game.cfg.levels) level.source = { width: LEVEL_TW, height: LEVEL_TH };
+  for (const level of game.cfg.levels) level.source = { width: levelTW, height: levelTH };
   game.storage['gauntlet.nlevel'] = opts.nlevel === undefined ? DEFAULT_NLEVEL : opts.nlevel;
   if (!opts.menu) game.cfg.keys[0].action.call(game);   // メニューで 1 キー(Warrior で開始)
 

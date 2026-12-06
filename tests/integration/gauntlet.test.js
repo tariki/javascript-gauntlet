@@ -488,3 +488,141 @@ describe('gauntlet.js(メニューの BGM)', () => {
     assert.equal(spy.plays, 0);
   });
 });
+
+describe('gauntlet.js(共有カメラ)', () => {
+  // 60×60 タイルのマップ(画面は既定の 24×24 タイル = 768px。画面より十分広い)
+  const BIG = { tw: 60, th: 60 };
+
+  /** プレイヤーの当たり判定が画面に完全に収まっているか */
+  function onScreen(game, p) {
+    const v = game.viewport;
+    return p.x + p.cbox.x >= v.x && p.x + p.cbox.x + p.cbox.w <= v.x + v.w &&
+           p.y + p.cbox.y >= v.y && p.y + p.cbox.y + p.cbox.h <= v.y + v.h;
+  }
+
+  it('画面は参加プレイヤーの重心を中心にする', () => {
+    const { game } = startGame(Object.assign({ search: '?players=2&noautohurt=1' }, BIG));
+    const [p1, p2] = game.team.players;
+    movePlayer(game, p1, 20 * TILE, 20 * TILE);
+    movePlayer(game, p2, 30 * TILE, 26 * TILE);
+    advance(game, 1);
+    assert.equal(game.viewport.x, 25 * TILE - game.viewport.w / 2);
+    assert.equal(game.viewport.y, 23 * TILE - game.viewport.h / 2);
+  });
+
+  it('2人が離れようとすると、画面端で止まり、相手は画面外に出ない', () => {
+    const { game, input } = startGame(Object.assign({ search: '?noautohurt=1' }, BIG));
+    const [p1] = game.team.players;
+    press(game, input, 'KeyF');
+    release(game, input, 'KeyF');
+    const p2 = game.team.players[1];
+    movePlayer(game, p1, 20 * TILE, 20 * TILE);
+    movePlayer(game, p2, 22 * TILE, 20 * TILE);
+    input.keyDown('ArrowLeft');
+    input.keyDown('KeyD');
+    advance(game, 300);
+    const gap = p2.x - p1.x;
+    assert.ok(gap > 15 * TILE && gap < game.viewport.w, `離れられるのは画面幅まで: ${gap}`);
+    assert.ok(onScreen(game, p1) && onScreen(game, p2));
+    assert.ok(p1.x > TILE, 'p1 はマップの壁ではなく画面端で止まった');
+    input.keyUp('KeyD');
+    input.keyDown('KeyA');
+    advance(game, 10);
+    assert.ok(p2.x - p1.x < gap, '近づく方向へは動ける');
+  });
+
+  it('斜めに進むと、画面端に沿って滑る', () => {
+    const { game, input } = startGame(Object.assign({ search: '?noautohurt=1' }, BIG));
+    const [p1] = game.team.players;
+    press(game, input, 'KeyF');
+    release(game, input, 'KeyF');
+    const p2 = game.team.players[1];
+    movePlayer(game, p1, 20 * TILE, 20 * TILE);
+    movePlayer(game, p2, 22 * TILE, 20 * TILE);
+    input.keyDown('KeyD');
+    advance(game, 300);   // p2 は右の画面端で止まる
+    const x = p2.x;
+    const y = p2.y;
+    input.keyDown('KeyS');   // 右下
+    advance(game, 20);
+    assert.ok(p2.y > y, `下へ滑る ${p2.y}`);
+    assert.ok(Math.abs(p2.x - x) <= p2.type.speed * 2, `右へはほとんど進まない ${p2.x - x}`);
+    assert.ok(onScreen(game, p1) && onScreen(game, p2));
+  });
+
+  it('1人プレイでは、マップの端まで移動でき、画面が追う', () => {
+    const { game, input } = startGame(Object.assign({ search: '?noautohurt=1' }, BIG));
+    const [p1] = game.team.players;
+    input.keyDown('ArrowRight');
+    input.keyDown('ArrowDown');
+    advance(game, 1200);
+    assert.ok(p1.x >= 57 * TILE && p1.y >= 57 * TILE, `右下の壁まで: ${tileOf(p1)}`);
+    assert.equal(game.viewport.x, 60 * TILE - game.viewport.w - 1, '画面はマップ端でクランプされる');
+    assert.ok(onScreen(game, p1));
+  });
+
+  it('4人でレベルを始めると、全員が画面に収まる', () => {
+    const { game } = startGame(Object.assign({ search: '?players=4&noautohurt=1' }, BIG));
+    advance(game, 1);
+    for (const p of game.team.players) assert.ok(onScreen(game, p), tileOf(p));
+  });
+
+  it('移動前からはみ出していれば、近づく移動はでき、離れる移動はできない(誰も動けなくならない)', () => {
+    const { game, input } = startGame(Object.assign({ search: '?noautohurt=1' }, BIG));
+    const [p1] = game.team.players;
+    press(game, input, 'KeyF');
+    release(game, input, 'KeyF');
+    const p2 = game.team.players[1];
+    movePlayer(game, p1, 10 * TILE, 20 * TILE);
+    movePlayer(game, p2, 40 * TILE, 20 * TILE);   // 画面幅(24 タイル)より離れている
+    advance(game, 1);
+    assert.equal(onScreen(game, p1) && onScreen(game, p2), false);
+    input.keyDown('KeyD');
+    advance(game, 10);
+    assert.equal(p2.x, 40 * TILE, '離れる方向へは動けない');
+    input.keyUp('KeyD');
+    input.keyDown('KeyA');
+    input.keyDown('ArrowRight');
+    advance(game, 10);
+    assert.ok(p2.x < 40 * TILE && p1.x > 10 * TILE, '近づく方向へは2人とも動ける');
+  });
+
+  it('1人が観戦になった直後も、残りの全員が画面に収まる', () => {
+    const { game } = startGame(Object.assign({ search: '?players=3&noautohurt=1' }, BIG));
+    const [p1, p2, p3] = game.team.players;
+    movePlayer(game, p1, 20 * TILE, 20 * TILE);
+    movePlayer(game, p2, 38 * TILE, 20 * TILE);
+    movePlayer(game, p3, 29 * TILE, 30 * TILE);
+    advance(game, 1);
+    assert.ok([p1, p2, p3].every((p) => onScreen(game, p)), '最初は全員が画面内');
+    p3.hurt(10000, p3, true);
+    advance(game, 1);
+    assert.equal(p3.spectating, true);
+    assert.ok(onScreen(game, p1) && onScreen(game, p2));
+  });
+
+  it('ゲームオーバーのズームアウトは、最後のプレイヤーの位置を中心に広がる', () => {
+    const { game } = startGame(Object.assign({ search: '?players=2&noautohurt=1' }, BIG));
+    const [p1, p2] = game.team.players;
+    movePlayer(game, p1, 30 * TILE, 30 * TILE);
+    advance(game, 1);
+    p2.hurt(10000, p2, true);
+    p1.hurt(10000, p1, true);
+    assert.equal(game.current, 'lost');
+    const w = game.viewport.w;
+    advance(game, 64);
+    assert.ok(game.viewport.w > w, `広がる ${w} → ${game.viewport.w}`);
+    assert.equal(game.viewport.x + game.viewport.w / 2, p1.x);
+    assert.equal(game.viewport.y + game.viewport.h / 2, p1.y);
+  });
+
+  it('観戦中のプレイヤーは画面に収めなくてよい', () => {
+    const { game, input } = startGame(Object.assign({ search: '?players=2&noautohurt=1' }, BIG));
+    const [p1, p2] = game.team.players;
+    p2.hurt(10000, p2, true);
+    assert.equal(p2.spectating, true);
+    input.keyDown('ArrowRight');
+    advance(game, 600);
+    assert.ok(p1.x - p2.x > game.viewport.w, `${p1.x - p2.x}`);
+  });
+});

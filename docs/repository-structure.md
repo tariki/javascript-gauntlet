@@ -74,7 +74,7 @@ javascript-gauntlet/
 | `team-rules.js` | ロジック | ○ | `TeamRules`: チーム残機・復活・観戦・ゲームオーバー・出口ルール |
 | `targeting.js` | ロジック | ○ | 最も近い操作可能プレイヤーの選択 |
 | `collision.js` | ロジック | ○ | `Map.occupied` でプレイヤーとの判定を飛ばす条件(`skipPlayer`。武器のすり抜け・重なり済みの相手・マップ外)、射撃で宝が壊れるかの判定(`destroysTreasure`) |
-| `camera.js` | ロジック | ○ | 重心計算とクランプ(`viewFor`)、移動後に全員が画面に収まるかの判定(`fitsAfterMove`) |
+| `camera.js` | ロジック | ○ | 重心計算とクランプ(`centroid` / `clamp`)、移動後に全員が画面に収まるかの判定(`fitsAfterMove`) |
 | `spawn.js` | ロジック | ○ | 空きマス探索(`findFreeSpot` の計算部分) |
 | `input-state.js` | ロジック | ○ | キー状態 → `PlayerInput` の合成、ビットフラグ変換、ポーションの「離した」検出、ゲームパッドの不感帯処理、再接続したゲームパッドの割り当ての探索 |
 | `join.js` | ロジック | ○ | ローカルの途中参加の判定(`decide`: 受け付ける・保留・拒否)、空きスロット、出現の基準位置(`joinOrigin`) |
