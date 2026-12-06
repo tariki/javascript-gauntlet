@@ -17,7 +17,7 @@ const JS_DIR = path.resolve(__dirname, '../../src/client/js');
 const SCRIPTS = [
   'game/base.js', 'game/game.js', 'game/pubsub.js', 'game/key.js', 'game/math.js',
   'game/vendor/state-machine.js',
-  'coop/config.js', 'coop/targeting.js', 'coop/collision.js', 'coop/camera.js', 'coop/spawn.js',
+  'coop/config.js', 'coop/team-rules.js', 'coop/targeting.js', 'coop/collision.js', 'coop/camera.js', 'coop/spawn.js',
   'coop/input-state.js', 'coop/join.js', 'coop/input-manager.js',
   'gauntlet.js',
 ];
@@ -29,7 +29,7 @@ const START_TILE = { tx: 10, ty: 10 };
 
 // レベル画像のピクセル値(gauntlet.js の PIXEL)と宝の番号(TREASURES の添字)
 const PIXEL = { WALL: 0x404000, START: 0x00F000, TREASURE: 0x008000, MONSTER: 0x400000, FLOOR: 0xFFFFFF };
-const TREASURE_INDEX = { FOOD1: 2, KEY: 5, POTION: 6, GOLD: 7 };
+const TREASURE_INDEX = { POISON: 1, FOOD1: 2, KEY: 5, POTION: 6, GOLD: 7 };
 const MONSTER_INDEX = { GHOST: 0 };
 
 // レベル番号 9 は Dungeon Two(ヘルプ表示がなく、開始後すぐ playing になる)

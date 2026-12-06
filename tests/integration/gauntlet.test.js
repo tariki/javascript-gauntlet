@@ -71,8 +71,8 @@ describe('gauntlet.js(4人)', () => {
     assert.equal(new Set(map(players, tileOf)).size, 4, '次のレベルでも別々のタイルに配置される');
   });
 
-  it('倒れたプレイヤーは他に表示中のプレイヤーがいれば観戦になり、最後の1人が倒れるとゲームオーバー', () => {
-    const { game } = startGame({ search: '?players=3' });
+  it('残機0で倒れたプレイヤーは観戦になり、全員が観戦になるとゲームオーバー', () => {
+    const { game } = startGame({ search: '?players=3&lives=0' });
     const [p1, p2, p3] = game.team.players;
     p2.hurt(10000, p2, true);
     assert.equal(p2.spectating, true);
@@ -85,7 +85,7 @@ describe('gauntlet.js(4人)', () => {
     assert.equal(p1.spectating, true);
     assert.equal(game.current, 'playing');
     p3.hurt(10000, p3, true);
-    assert.equal(p3.spectating, false, '最後の1人は倒れた姿のまま');
+    assert.equal(p3.spectating, true, '最後の1人も観戦になる(マップに表示されない)');
     assert.equal(game.current, 'lost');
   });
 
@@ -369,7 +369,7 @@ describe('gauntlet.js(1人プレイの回帰)', () => {
   });
 
   it('プレイ中は矢印キー・Space の既定動作(スクロール)を止め、メニューでは止めない', () => {
-    const { game, input } = startGame();
+    const { game, input } = startGame({ search: '?lives=0' });
     assert.equal(input.keyDown('ArrowDown').defaultPrevented, true);
     assert.equal(input.keyDown('Space').defaultPrevented, true);
     assert.equal(input.keyDown('KeyQ').defaultPrevented, false, 'ゲームで使わないキーは止めない');
@@ -418,16 +418,17 @@ describe('gauntlet.js(1人プレイの回帰)', () => {
     assert.deepEqual(map(game.team.players, (p) => p.joined), [true, false, false, false]);
   });
 
-  it('倒れるとゲームオーバーになり、倒れた姿は表示されたまま', () => {
-    const { game } = startGame();
+  it('残機0で倒れるとゲームオーバーになり、倒れたプレイヤーは観戦になる', () => {
+    const { game } = startGame({ search: '?lives=0' });
     const [p1] = game.team.players;
     p1.hurt(10000, p1, true);
     assert.equal(game.current, 'lost');
-    assert.equal(p1.visible(), true);
+    assert.equal(p1.spectating, true);
+    assert.equal(p1.visible(), false);
   });
 
   it('ゲームオーバーの後にメニューへ戻ると全員が離脱する', () => {
-    const { game } = startGame({ search: '?players=2' });
+    const { game } = startGame({ search: '?players=2&lives=0' });
     for (const p of game.team.players) {
       if (p.joined) p.hurt(10000, p, true);
     }
@@ -588,7 +589,7 @@ describe('gauntlet.js(共有カメラ)', () => {
   });
 
   it('1人が観戦になった直後も、残りの全員が画面に収まる', () => {
-    const { game } = startGame(Object.assign({ search: '?players=3&noautohurt=1' }, BIG));
+    const { game } = startGame(Object.assign({ search: '?players=3&noautohurt=1&lives=0' }, BIG));
     const [p1, p2, p3] = game.team.players;
     movePlayer(game, p1, 20 * TILE, 20 * TILE);
     movePlayer(game, p2, 38 * TILE, 20 * TILE);
@@ -602,11 +603,12 @@ describe('gauntlet.js(共有カメラ)', () => {
   });
 
   it('ゲームオーバーのズームアウトは、最後のプレイヤーの位置を中心に広がる', () => {
-    const { game } = startGame(Object.assign({ search: '?players=2&noautohurt=1' }, BIG));
+    const { game } = startGame(Object.assign({ search: '?players=2&noautohurt=1&lives=0' }, BIG));
     const [p1, p2] = game.team.players;
     movePlayer(game, p1, 30 * TILE, 30 * TILE);
     advance(game, 1);
     p2.hurt(10000, p2, true);
+    advance(game, 1);   // (カメラは残った p1 を中心にする)
     p1.hurt(10000, p1, true);
     assert.equal(game.current, 'lost');
     const w = game.viewport.w;
@@ -617,12 +619,192 @@ describe('gauntlet.js(共有カメラ)', () => {
   });
 
   it('観戦中のプレイヤーは画面に収めなくてよい', () => {
-    const { game, input } = startGame(Object.assign({ search: '?players=2&noautohurt=1' }, BIG));
+    const { game, input } = startGame(Object.assign({ search: '?players=2&noautohurt=1&lives=0' }, BIG));
     const [p1, p2] = game.team.players;
     p2.hurt(10000, p2, true);
     assert.equal(p2.spectating, true);
     input.keyDown('ArrowRight');
     advance(game, 600);
     assert.ok(p1.x - p2.x > game.viewport.w, `${p1.x - p2.x}`);
+  });
+});
+
+describe('gauntlet.js(チーム残機・復活・出口)', () => {
+  const FAKE_EXIT = { x: 20 * TILE, y: 20 * TILE, type: { speed: 180, fpf: 2 } };
+
+  it('開始時の残機は 5 で、倒れると1消費してその場で復活し、体力は初期値、鍵・ポーション・スコアは保持', () => {
+    const { game } = startGame({ search: '?noautohurt=1' });
+    const [p1] = game.team.players;
+    assert.equal(game.team.lives, 5);
+    p1.keys = 2;
+    p1.potions = 3;
+    p1.addscore(500);
+    const [x, y] = [p1.x, p1.y];
+    p1.hurt(10000, p1, true);
+    assert.equal(game.team.lives, 4);
+    assert.deepEqual([p1.x, p1.y, p1.dead, p1.spectating], [x, y, false, false]);
+    assert.deepEqual([p1.health, p1.keys, p1.potions, p1.score], [p1.type.health, 2, 3, 500]);
+    assert.ok(p1.cells.length > 0, '当たり判定に戻る');
+    assert.equal(game.current, 'playing');
+  });
+
+  it('復活後 2秒間は無敵(自動減少・毒・モンスター)で点滅し、触れたモンスターも自滅しない', () => {
+    const { game } = startGame({ placements: [[11, 10, monsterPixel('GHOST')], [10, 12, treasurePixel('POISON')]] });
+    const [p1] = game.team.players;
+    const ghost = () => game.map.entities.filter((e) => e.monster && e.active)[0];
+    p1.hurt(10000, p1, true);
+    assert.equal(p1.invulnerableFrames, 120);
+    const flashes = new Set();
+    for (let f = 0; f < 100; f++) {
+      advance(game, 1);
+      flashes.add(p1.onrender(f) === false);
+    }
+    assert.equal(p1.health, p1.type.health, 'ゴーストと自動減少で減らない');
+    assert.ok(ghost() && ghost().health === ghost().type.health, 'ゴーストは自滅しない');
+    assert.deepEqual([...flashes].sort(), [false, true], '描く・描かないを繰り返す(点滅)');
+    movePlayer(game, ghost(), 25 * TILE, 25 * TILE);   // ゴーストを遠ざけ、毒を拾う
+    movePlayer(game, p1, 10 * TILE, 11 * TILE);
+    game.onPlayerCollide(p1, game.map.entities.filter((e) => e.treasure && e.type.damage)[0]);
+    assert.equal(p1.health, p1.type.health, '毒は消えるが体力は減らない');
+    advance(game, 60);
+    assert.equal(p1.invulnerableFrames, 0);
+    assert.notEqual(p1.onrender(0), false);
+    assert.ok(p1.health < p1.type.health, '無敵が切れるとダメージを受ける');
+  });
+
+  it('10,000 点ごとに残機が増え、上限は 9', () => {
+    const { game } = startGame({ search: '?noautohurt=1&lives=7' });
+    const [p1] = game.team.players;
+    p1.addscore(9990);
+    assert.equal(game.team.lives, 7);
+    p1.addscore(10);
+    assert.equal(game.team.lives, 8);
+    p1.addscore(30000);
+    assert.equal(game.team.lives, 9);
+    assert.equal(p1.nextExtraLifeAt, 50000);
+  });
+
+  it('観戦者がいるときに残機が増えると、操作可能なプレイヤーの近くで自動的に復活する', () => {
+    const { game } = startGame({ search: '?players=2&noautohurt=1&lives=0' });
+    const [p1, p2] = game.team.players;
+    movePlayer(game, p1, 15 * TILE, 15 * TILE);
+    p2.hurt(10000, p2, true);
+    assert.equal(p2.spectating, true);
+    p1.addscore(10000);
+    assert.equal(game.team.lives, 1, '残機は一度増える');
+    advance(game, 1);
+    assert.equal(p2.spectating, false);
+    assert.equal(game.team.lives, 0, 'すぐに1消費する');
+    assert.ok(Math.abs(p2.x - p1.x) <= TILE && Math.abs(p2.y - p1.y) <= TILE, `${tileOf(p1)} の近く: ${tileOf(p2)}`);
+    assert.equal(p2.invulnerableFrames > 0, true);
+  });
+
+  it('途中参加では残機を消費せず、最初の閾値は 10,000', () => {
+    const { game, input } = startGame({ search: '?noautohurt=1' });
+    press(game, input, 'KeyF');
+    const p2 = game.team.players[1];
+    assert.equal(game.team.lives, 5);
+    assert.deepEqual([p2.score, p2.nextExtraLifeAt], [0, 10000]);
+  });
+
+  it('出口演出の間、他のプレイヤーは動けず、ダメージを受けず、ポーションも使えない。ボーナスは出口に入った人だけ', () => {
+    const { game, input } = startGame({ search: '?noautohurt=1' });
+    const [p1] = game.team.players;
+    press(game, input, 'KeyF');
+    release(game, input, 'KeyF');
+    const p2 = game.team.players[1];
+    p2.potions = 1;
+    p1.exit(FAKE_EXIT);
+    assert.equal(p2.frozen, true);
+    assert.equal(p2.active(), false, 'モンスターに追跡されない');
+    const [x, y] = [p2.x, p2.y];
+    input.keyDown('KeyD');
+    advance(game, 30);
+    input.keyUp('KeyD');
+    press(game, input, 'KeyG');
+    release(game, input, 'KeyG');
+    p2.hurt(100, p2);
+    assert.deepEqual([p2.x, p2.y, p2.potions, p2.health], [x, y, 1, p2.type.health]);
+    input.keyDown('KeyS');
+    advance(game, 1);
+    assert.equal(p2.moving.dir, null, '待機中は向きも変わらない');
+    input.keyUp('KeyS');
+    assert.ok(p1.score > 0);
+    assert.equal(p2.score, 0, 'ボーナスは出口に入った人だけ');
+  });
+
+  it('同じフレームに2人が倒れると、残機1なら先に倒れた方が復活し、もう1人は観戦になる', () => {
+    const { game } = startGame({ search: '?players=2&noautohurt=1&lives=1' });
+    const [p1, p2] = game.team.players;
+    p2.hurt(10000, p2, true);
+    p1.hurt(10000, p1, true);
+    assert.deepEqual([p2.spectating, p1.spectating, game.team.lives, game.current], [false, true, 0, 'playing']);
+  });
+
+  it('自動復活した観戦者は当たり判定に戻る', () => {
+    const { game } = startGame({ search: '?players=2&noautohurt=1&lives=0' });
+    const [p1, p2] = game.team.players;
+    p2.hurt(10000, p2, true);
+    assert.equal(p2.cells.length, 0);
+    p1.addscore(10000);
+    advance(game, 1);
+    const c = p2.cbox;
+    assert.equal(game.map.occupied(p2.x + c.x, p2.y + c.y, c.w, c.h), p2, '他の物がぶつかる');
+  });
+
+  it('出口演出中に残機が増えても、観戦者は次のレベルが始まってから開始地点の近くで復活する', () => {
+    const { game } = startGame({ search: '?players=3&noautohurt=1&lives=0' });
+    const [p1, p2, p3] = game.team.players;
+    p3.hurt(10000, p3, true);
+    p1.exit(FAKE_EXIT);
+    p2.addscore(10000);
+    advance(game, 10);
+    assert.equal(p3.spectating, true, 'レベル移動中は復活しない');
+    advance(game, 200);
+    assert.equal(p3.spectating, false);
+    assert.ok(Math.abs(p3.x / TILE - START_TILE.tx) <= 2 && Math.abs(p3.y / TILE - START_TILE.ty) <= 2, tileOf(p3));
+  });
+
+  it('観戦者がいるときの途中参加は、空いているスロットに、操作可能なプレイヤーの近くで参加する', () => {
+    const { game, input } = startGame({ search: '?players=2&noautohurt=1&lives=0' });
+    const [p1, p2] = game.team.players;
+    movePlayer(game, p2, 20 * TILE, 20 * TILE);
+    p2.hurt(10000, p2, true);
+    press(game, input, 'KeyF');
+    const p3 = game.team.players[2];
+    assert.equal(p3.joined, true, '観戦者のスロット(Valkyrie)は空かない');
+    assert.ok(Math.abs(p3.x - p1.x) <= TILE && Math.abs(p3.y - p1.y) <= TILE, `観戦者ではなく p1 の近く: ${tileOf(p3)}`);
+  });
+
+  it('最終レベルをクリアすると、全員が待機になり、以後は倒れず・残機も増えない(最後のボーナスでも)', () => {
+    const { game } = startGame({ search: '?players=2&noautohurt=1&lives=9', nlevel: 0 });
+    game.load(game.cfg.levels.length - 1);
+    if (game.current === 'help') game.resume();
+    const [p1, p2] = game.team.players;
+    assert.equal(game.map.last, true);
+    game.team.lives = 5;
+    p1.score = 10000 - game.map.level.score;   // 最後のボーナスでちょうど 10,000 点
+    p1.exit(FAKE_EXIT);
+    assert.equal(game.current, 'won');
+    assert.equal(p1.score, 10000);
+    assert.equal(game.team.lives, 5, 'クリア後は増えない');
+    assert.equal(p2.frozen, true);
+    p2.hurt(10000, p2, true);
+    assert.equal(p2.health, p2.type.health);
+  });
+
+  it('次のレベルでは全員の鍵がリセットされ、待機が解け、観戦者は観戦のまま', () => {
+    const { game } = startGame({ search: '?players=3&noautohurt=1&lives=0' });
+    const [p1, p2, p3] = game.team.players;
+    p3.hurt(10000, p3, true);
+    for (const p of [p1, p2, p3]) p.keys = 2;
+    const nlevel = game.map.nlevel;
+    p1.exit(FAKE_EXIT);
+    advance(game, 200);
+    assert.equal(game.map.nlevel, nlevel + 1);
+    assert.deepEqual(map([p1, p2, p3], (p) => p.keys), [0, 0, 0]);
+    assert.deepEqual(map([p1, p2, p3], (p) => p.frozen), [false, false, false]);
+    assert.equal(p3.spectating, true);
+    assert.equal(p3.visible(), false);
   });
 });

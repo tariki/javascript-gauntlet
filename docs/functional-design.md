@@ -359,7 +359,7 @@ erDiagram
 | `Map.unoccupy`(新規) | - | 「Map」節 |
 | `Monster.update`(L896-925) | 引数 `player` を追跡 | 遠方スキップの後に追跡対象を自分で求める(「Monster」節) |
 | `Weapon.update`(L1089-1090) | `trymove(this, dir, speed, this.owner)` | 変更なし(`trymove` が `occupied` に `mover = entity` を渡すため、武器自身が `mover` になる。「Map」節) |
-| `Player.onStartLevel`(L1241-1246) | 開始地点に配置、`dead=false`、`exiting=false`、鍵0 | 鍵0・`exiting=false`・`frozen=false` のみ。配置と復活は TeamRules が行う |
+| `Player.onStartLevel`(L1241-1246) | 開始地点に配置、`dead=false`、`exiting=false`、鍵0 | `Player.startLevel(map, pos)`: 配置・`dead=false`・`exiting=false`・`frozen=false`・`invulnerableFrames=0`。呼ぶのは `game.placePlayers`(観戦中以外。鍵は観戦者も含めて全員リセット)。復活は TeamRules が行う |
 | `Player.exit`(L1303-1310) | 自分が出口中でなければ開始 | 冒頭で `team.levelExiting` を確認(「Player」節) |
 | `Player.hurt` / `autohurt` | 常に有効 | 無敵中・レベル移動待ちは無効 |
 | `Scoreboard`(L1400-1500 付近) | 1人分の表示 | 4スロット・チーム残機・状態表示(「Scoreboard」節) |
@@ -461,7 +461,10 @@ class Player {
                                           // game.map.occupy(x, y, this) を必ず呼ぶ(同じ座標でも呼ぶ。unoccupy で cells を空にしてあるため再登録される)
   spectate(): void;                       // 観戦状態にし、map.unoccupy で当たり判定から外す(座標は保持)
   active(): boolean;                      // joined && !dead && !exiting && !frozen
-  hurt(damage, by, automatic): void;      // invulnerableFrames > 0 または frozen の間は無視
+  vulnerable(): boolean;                  // active() && invulnerableFrames === 0(ダメージを受けるか。onMonsterCollide の selfharm もこれで判定する)
+  hurt(damage, by, automatic): void;      // vulnerable() でなければ無視(モンスター・弾・毒・自動減少)
+  nuke(): void;                           // 観戦中・frozen の間は使わない
+  onrender(frame): boolean | void;        // 無敵中は 4フレームごとに false を返して点滅させる(Render.player が描かない)
   exit(exit): void;                       // 下記
 }
 ```
@@ -507,20 +510,25 @@ exit: function(exit) {
 ```typescript
 class TeamRules {
   constructor(team: Team, deps: {
-    findFreeSpot(x: number, y: number): { x: number; y: number };  // Map のラッパー
     isPlaying(): boolean;                                          // game.is('playing')
-    publish(event: string, ...args): void;                         // pub/sub
-    completeExit(player: Player): void;                            // 出口アニメーション完了扱い(game.onPlayerExit)
+    publish(name: string, ...args): void;                          // 'PLAYER_RESPAWN' などの名前で発行(gauntlet.js が EVENT 番号に変換)
+    spawnPosition(player: Player): { x: number; y: number };      // 自動復活の位置(操作可能なプレイヤーの重心付近の空きマス。Coop.Join.joinOrigin + Map.findFreeSpot)
   });
+  reset(lives?: number): void;                  // ゲーム開始時(onstart)。lives(省略時 5、0〜9 に収める)、over = false
   onPlayerDeath(player: Player): void;          // 残機があれば復活、なければ観戦
-  onScoreChanged(player: Player): void;         // 残機増加の判定
-  onPlayerExiting(player: Player): void;        // 他のプレイヤーを frozen にする
-  onPlayerLeave(player: Player): void;          // 出口アニメーション中なら完了扱い、ゲームオーバー再判定
-  onStartLevel(start: { x, y }): void;          // 観戦中以外を配置、frozen 解除、levelExiting 解除
+  onScoreChanged(player: Player): void;         // 残機増加の判定(over の後は増やさない)
+  onPlayerExiting(player: Player): void;        // 他のプレイヤー(観戦者を除く)を frozen にする
   onWin(): void;                                // over = true、全員 frozen(勝利演出中は操作不可・無敵)
-  update(frame: number): void;                  // 観戦者の自動復活、ゲームオーバー判定
+  update(): void;                               // 観戦者の自動復活(playing・over でない・levelExiting でないとき)
+  // フェーズ2(F6)で追加: onPlayerLeave(player)(出口アニメーション中なら完了扱い、ゲームオーバー再判定)。deps.completeExit も同時に追加する
 }
 ```
+
+- **レベル開始時の配置**: F1 で実装した `game.placePlayers(map)` が行う(観戦中以外をスロット順に配置し、`levelExiting` を解除。全員の鍵をリセット)。`frozen` と `invulnerableFrames` の解除は `Player.startLevel` が行う。TeamRules に `onStartLevel` は持たない
+- **同じフレームの死亡**: 倒れた順(`PLAYER_DEATH` の発行順。モンスター・弾の更新順で決まる)に1人ずつ処理する。残機が1で2人が同時に倒れると、先に倒れた方が復活し、もう1人は観戦になる
+- **待機中(frozen)とモンスター**: 待機中のプレイヤーは `active()` が偽のため追跡対象から外れ、モンスターは既存の「離れる」挙動(away)をとる(無敵のため害はない。次のレベルで解消する)。待機中・観戦中は入力を受けても向きも変わらない(`applyInput` が入力を空にする)
+- **最終レベルのクリア**: `onWin` をボーナスの加算より先に呼ぶ(最終ボーナスで残機が増えない)
+- **ゲームオーバー**: `GAME_OVER` を `game.lose()` が受け、BGM の停止とゲームオーバー音は既存の `onlose` が鳴らす。最後の1人も観戦になりマップから消え、ズームアウトは F3 の `viewport.focus`(最後に有効だった重心)を中心に行う
 
 - `game` には直接触れず、必要な操作はコンストラクタで受け取る(`docs/development-guidelines.md` の「依存の受け取り方」)
 - **判定は `team.over === false` かつ `deps.isPlaying()` のときだけ行う**。ゲームオーバーを判定したら `team.over = true` にして `GAME_OVER` を発行し、以後は判定しない(`lose` は `playing` からしか遷移できないため。`gauntlet.js:162`)
