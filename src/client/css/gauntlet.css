@@ -16,6 +16,7 @@ body {
 #booting        { position: absolute; width: 6%; left: 30%; top: 40%;      } 
 #splash         { position: absolute; display: none; }
 #canvas         { display: inline-block; vertical-align: top; -webkit-box-sizing: border-box; -moz-box-sizing: border-box; box-sizing: border-box; }
+#notice         { position: absolute; left: 0; width: 75%; top: 42%; text-align: center; font-size: 2.5em; font-weight: bold; color: white; text-shadow: 2px 2px 0 #F90503, -2px -2px 0 black; pointer-events: none; } /* centered on the canvas (canvas width is 75% of #gauntlet) */
 #help           { position: absolute; width: 33%; left: 22%; top: 30%; text-align: center; font-size: 1.5em; font-weight: bold; background-color: rgba(255, 255, 255, 0.75); border: 6px solid black; color: black; padding: 1em; display: inline-block; border-radius: 0.5em; -webkit-box-sizing: border-box; -moz-box-sizing: border-box; box-sizing: border-box; }
 #scoreboard     { display: inline-block; vertical-align: top; -webkit-box-sizing: border-box; -moz-box-sizing: border-box; box-sizing: border-box; }
 #stats          { position: absolute; right: -90px; bottom: 0; color: white; }
@@ -44,7 +45,10 @@ body {
 #scoreboard .player .treasure { display: none; }
 #scoreboard .player .press    { color: #999; margin-top: 1em; }
 #scoreboard .player .press b  { color: white; }
-#scoreboard .player .multi    { color: #666; font-style: italic; margin-top: 1em; font-size: 82.5%; }
+#scoreboard .player .status   { display: none; color: #999; margin-top: 1em; font-weight: bold; }
+
+#scoreboard #lives            { visibility: hidden; margin-top: 0.5em; min-height: 1em; } /* (the space is always kept, so the boxes below never move) */
+#scoreboard #lives img.life   { width: 1em; height: 1em; margin: 0 1px; }
 
 #scoreboard .player.active           { opacity: 1.0; }
 #scoreboard .player.active .score    { display: inline-block; text-align: right; margin-right: 1em; }
@@ -83,10 +87,21 @@ body {
 
 #gauntlet         #scoreboard .player        .press { display: none;  }
 #gauntlet.menu    #scoreboard .player        .press { display: block; }
-#gauntlet         #scoreboard .player        .multi { display: block; }
-#gauntlet.booting #scoreboard .player        .multi { display: none;  }
-#gauntlet.menu    #scoreboard .player        .multi { display: none;  }
-#gauntlet         #scoreboard .player.active .multi { display: none;  }
+#scoreboard .player.join       .status { display: block; }
+#scoreboard .player.waiting    .status { display: block; }
+#scoreboard .player.spectating .status { display: block; margin-top: 0.25em; }
+#scoreboard .player.spectating         { opacity: 0.6; }
+#scoreboard .player.spectating .treasure { display: none; } /* (room for the status in the fixed height box - keys are reset at the next level anyway) */
+
+#gauntlet.starting #scoreboard #lives,
+#gauntlet.loading  #scoreboard #lives,
+#gauntlet.playing  #scoreboard #lives,
+#gauntlet.help     #scoreboard #lives,
+#gauntlet.won      #scoreboard #lives,
+#gauntlet.lost     #scoreboard #lives { visibility: visible; } /* (shown throughout the game, hidden in the menu) */
+
+#gauntlet.loading #notice,
+#gauntlet.help    #notice { display: none !important; } /* (the notice is paused there - and must not cover the help text) */
 
 #sound     { width: 24px; height: 24px; background: url(../images/mute.png); display: inline-block; cursor: pointer; position: absolute; right: 1em; }
 #sound.on  { background-position:   0   0; }

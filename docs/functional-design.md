@@ -704,12 +704,21 @@ else if (Coop.Collision.destroysTreasure(weapon, entity))   // weapon.type.playe
 **インターフェース(追加分)**:
 ```typescript
 class Scoreboard {
-  refreshPlayers(players: PlayerLike[]): void;   // 既存 refreshPlayer を全員分
-  refreshLives(lives: number): void;
-  showExtraLife(): void;                         // 「EXTRA LIFE!」を2秒表示
-  refreshState(slot: number, state: 'join' | 'waiting' | 'spectating' | 'playing'): void;
+  constructor(level, score, who, players: Player[]);         // players は game.team.players(全員の離脱の判定用)
+  refreshPlayer(player: PlayerLike): void;                   // 既存(game.draw が参加中の全員分を呼ぶ)
+  refreshSlots(players: Player[], mode: 'menu' | 'local' | 'online'): void; // 枠の状態(Coop.ScoreboardState.slotState)。変わった枠だけ DOM を更新
+  refreshLives(lives: number): void;                         // #lives のアイコンを残機の数だけ表示(変わったときだけ)
+  onExtraLife(lives: number): void;                          // EXTRA_LIFE の購読。「EXTRA LIFE!」を Coop.config.UI.NOTICE_FRAMES(2秒)表示
+  update(): void;                                            // game.update(canUpdate のとき)から毎フレーム。通知の残りフレームを減らす
+  clearNotice(): void;                                       // ゲーム終了時(onfinish)
 }
 ```
+
+- **判定と DOM の分離**: 枠の状態・クラス・文言と通知の表示時間は `Coop.ScoreboardState`(Node.js でテスト可)が決め、`Scoreboard` は DOM に反映するだけにする。枠の要素はスロット番号で引く(未参加のスロットには `type` がないため `PLAYERS[slot].dom`)
+- **呼び出し**: `game.onstart` が `refreshSlots(players, 'local')` を呼び(最初のレベルの読み込み中は描画されないため、開始した時点で枠を切り替える)、以後は `game.draw` が毎フレーム `refreshSlots(players, 'local')` と `refreshLives(team.lives)` を呼ぶ(F6 でオンラインのときは `'online'`)。`PLAYER_JOIN` / `PLAYER_LEAVE` では、最後に渡された `mode` で `refreshSlots` を呼ぶ。`game.onfinish` が全員の離脱の後に `refreshSlots(players, 'menu')` と `clearNotice()` を呼ぶ
+- **表示の条件(CSS)**: `#lives` はゲーム中(starting / loading / playing / help / won / lost)に表示し、メニューでは `visibility: hidden` で隠す(高さは常に確保し、レベル移動で下の枠がずれないようにする)。`#notice` は loading と help の間は隠す(通知の残り時間が止まっているため、またヘルプの文と重ならないように)
+- **観戦中の体力低下表示**: 観戦中は体力が0だが危険ではないため、体力低下の点滅(`weak`)をしない
+- **フェーズ1の範囲**: `#notice`(「EXTRA LIFE!」)まで。`#overlay` と他の通知(参加・退出・通信不安定など)、「WAITING」の表示(`mode` に `'online'` を渡す)は F6 で接続する。残機増加の効果音は専用の音源がないため付けない
 
 - **PlayerLike**: ゲストは `Player` を持たないため、`PlayerView` を `Player` と同じ読み取り用プロパティ・メソッド(`type`、`health`、`score`、`keys`、`potions`、`weak()` など)で包むアダプタ(`Coop.PlayerViewAdapter`)を作り、既存の `refreshPlayer` / `Render.player` に渡す。`Render.player` は発光の描画に `player.canvas` / `player.ctx` を使うため、アダプタはスロットごとに作業用のキャンバスを1つずつ持つ(ゲーム開始時に作り、使い回す)。アダプタは `document` に依存しないよう、キャンバスを作る関数をコンストラクタで受け取る(`gauntlet.js` は `Game.createCanvas` を渡し、テストでは偽物を渡す)
 - `src/client/index.html` の4つのスコアボード枠(`#warrior` `#valkyrie` `#wizard` `#elf`)を使う
@@ -722,11 +731,11 @@ class Scoreboard {
 | 未参加(ローカルのゲーム中) | `join` | 「PRESS START」 | 非表示 |
 | 未参加(オンラインのゲーム中) | `waiting` | 「WAITING」 | 非表示 |
 | 参加中 | `active`(既存) | (非表示) | 表示 |
-| 観戦中 | `active spectating` | 「SPECTATING」 | 表示(体力は0、スコアは保持) |
+| 観戦中 | `active spectating` | 「SPECTATING」 | 体力(0)とスコアを表示。鍵・ポーションは隠す(固定の高さの枠に状態表示を収めるため。鍵は次のレベルでリセットされる) |
 
 - CSS には `.status` の表示規則(`.join` / `.waiting` / `.spectating` のときだけ表示)を追加する
 - 既存の `.multi`(「multiplayer coming soon」)は、index.html の4か所(L45、L57、L69、L81)と、CSS の `.multi` を含む全規則(`gauntlet.css:47`、`:86-89`)を削除する
-- チーム残機の表示要素(`#lives`)を、スコアボード上部のレベル名の下に追加する。表示は既存のポーション画像(`images/potion.png` と同じ並べ方)にならい、新規画像 `images/life.png`(16×16)を1枚追加して残機数ぶん並べる
+- チーム残機の表示要素(`#lives`)を、スコアボード上部のレベル名の下に追加する(ゲーム中は常に表示。メニューでは非表示)。表示は既存のポーション画像(`images/potion.png` と同じ並べ方)にならい、新規画像 `images/life.png`(16×16)を1枚追加して残機数ぶん並べる
 - 重ね表示(「ゲーム画面の重ね表示」)の要素 `#overlay` と `#notice` を index.html に追加する
 
 ### Render(既存・変更)

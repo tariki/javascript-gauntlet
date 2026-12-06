@@ -41,6 +41,25 @@ describe('index.html', () => {
     assert.equal(gauntlet, scriptPaths.length - 1, 'gauntlet.js は最後');
   });
 
+  it('スコアボードの4枠に状態表示(.status)があり、「multiplayer coming soon」(.multi)はない', () => {
+    for (const id of ['warrior', 'valkyrie', 'wizard', 'elf']) {
+      const box = new RegExp(`<div id='${id}' class='player'>([\\s\\S]*?)\\n      </div>`).exec(html);
+      assert.ok(box, id);
+      assert.match(box[1], /class='status'/, id);
+      assert.match(box[1], /class='press'/, `${id}: メニュー用の表示は残す`);
+    }
+    assert.doesNotMatch(html, /class='multi'/);
+  });
+
+  it('チーム残機(#lives)は上限の 9 個のアイコンを持ち、画像が存在する。通知(#notice)がある', () => {
+    const lives = /<div id='lives'[^>]*>([\s\S]*?)<\/div>/.exec(html);
+    assert.ok(lives);
+    const icons = lives[1].match(/<img class='life' src="images\/life.png">/g) || [];
+    assert.equal(icons.length, require('../../../src/client/js/coop/config.js').TEAM.MAX_LIVES);
+    assert.ok(fs.existsSync(path.join(CLIENT_DIR, 'images/life.png')));
+    assert.match(html, /<div id="notice"/);
+  });
+
   it('js/coop/config.js を他の js/coop/ より先に読み込む(依存される側が先)', () => {
     const coop = scriptPaths.filter((p) => p.startsWith('js/coop/'));
     assert.equal(coop[0], 'js/coop/config.js');

@@ -341,7 +341,7 @@ Gauntlet = function() {
         this.input       = this.createInput();
         this.pendingJoins = []; // controllers that asked to join while joining was on hold (e.g. during the exit animation)
         this.viewport    = new Viewport();
-        this.scoreboard  = new Scoreboard(cfg.levels[this.loadLevel()], this.loadHighScore(), this.loadHighWho());
+        this.scoreboard  = new Scoreboard(cfg.levels[this.loadLevel()], this.loadHighScore(), this.loadHighWho(), this.team.players);
         this.render      = new Render(resources.images);
         this.sounds      = new Sounds(resources.sounds);
         this.ready();
@@ -392,6 +392,7 @@ Gauntlet = function() {
 
     onstart: function(event, previous, current, type, nlevel, controller) {
       set_clear(this.pendingJoins);
+      this.scoreboard.refreshSlots(this.team.players, Coop.ScoreboardState.MODE.LOCAL); // empty slots show PRESS START from now on (PRD F5)
       this.teamRules.reset(DEBUG.LIVES); // 5 team lives (PRD F4)
       this.joinPlayers(type, controller || this.input.keyboard.P1); // keyboard P1 only when started with the 1-4 keys
       this.load(to.number(nlevel, this.loadLevel()));
@@ -539,6 +540,8 @@ Gauntlet = function() {
         if (players[n].joined)
           players[n].leave();
       }
+      this.scoreboard.refreshSlots(players, Coop.ScoreboardState.MODE.MENU); // back to PRESS N TO START
+      this.scoreboard.clearNotice();
     },
 
     onenterhelp: function(event, previous, current, msg) { $('help').update(msg).show(); setTimeout(this.autoresume.bind(this), 4000); },
@@ -571,6 +574,7 @@ Gauntlet = function() {
           this.teamRules.update(); // spectators come back when the team has lives again (PRD F4)
           this.applyInputs();
         }
+        this.scoreboard.update(); // (the EXTRA LIFE! notice counts down while the game runs)
         for(n = 0 ; n < players.length ; n++) { // in slot order (if 2 players reach the exit in the same frame, the lower slot wins)
           p = players[n];
           if (p.joined)
@@ -609,6 +613,8 @@ Gauntlet = function() {
           if (p.joined)
             this.scoreboard.refreshPlayer(p);
         }
+        this.scoreboard.refreshSlots(players, Coop.ScoreboardState.MODE.LOCAL); // PRESS START / SPECTATING (only changes the DOM when a slot changes)
+        this.scoreboard.refreshLives(this.team.lives);
       }
       this.debugHeap(frame);
     },
@@ -760,7 +766,7 @@ Gauntlet = function() {
     },
 
     checkCoopConfig: function() {
-      if ((typeof Coop === 'undefined') || !Coop.config || !Coop.TeamRules || !Coop.Targeting || !Coop.Collision || !Coop.Camera || !Coop.Spawn || !Coop.InputState || !Coop.Join || !Coop.InputManager)
+      if ((typeof Coop === 'undefined') || !Coop.config || !Coop.TeamRules || !Coop.Targeting || !Coop.Collision || !Coop.Camera || !Coop.Spawn || !Coop.InputState || !Coop.Join || !Coop.InputManager || !Coop.ScoreboardState)
         throw new Error("js/coop/*.js must be loaded before js/gauntlet.js (see index.html)");
       var config = Coop.config;
       if ((config.FPS !== FPS) || (config.TILE !== TILE) || (config.VIEWPORT.TW !== VIEWPORT.TW) || (config.VIEWPORT.TH !== VIEWPORT.TH))
@@ -1686,16 +1692,23 @@ Gauntlet = function() {
 
   var Scoreboard = Class.create({
 
-    active: "active",
-
-    initialize: function(level, score, who) {
+    initialize: function(level, score, who, players) {
 
       subscribe(EVENT.PLAYER_JOIN,  this.onPlayerJoin.bind(this));
       subscribe(EVENT.PLAYER_LEAVE, this.onPlayerLeave.bind(this));
       subscribe(EVENT.START_LEVEL,  this.onStartLevel.bind(this));
+      subscribe(EVENT.EXTRA_LIFE,   this.onExtraLife.bind(this));
 
+      this.players  = players;  // (game.team.players - to know when everybody has left)
+      this.slots    = [];       // the state shown in each slot (Coop.ScoreboardState.SLOT), by slot
+      this.mode     = Coop.ScoreboardState.MODE.MENU; // the last mode given to refreshSlots (used when a player joins or leaves)
+      this.vlives   = null;     // the number of team lives shown
+      this.notice   = new Coop.ScoreboardState.Notice();
+      this.vnotice  = null;     // the notice text shown
       this.dom      = $('scoreboard');
       this.level    = this.dom.down('.level');
+      this.lives    = $('lives').select('img.life');
+      this.noticeDom = $('notice');
       this.warrior  = this.playerDom(PLAYER.WARRIOR,  $('warrior'));
       this.valkyrie = this.playerDom(PLAYER.VALKYRIE, $('valkyrie')),
       this.wizard   = this.playerDom(PLAYER.WIZARD,   $('wizard')),
@@ -1726,6 +1739,7 @@ Gauntlet = function() {
         health:  root.down('.health .value'),
         keys:    root.select('.treasure .key'),
         potions: root.select('.treasure .potion'),
+        status:  root.down('.status'),
         weak:    new Animator({ repeat: 'toggle', duration: 500, onComplete: function() { root.removeAttribute('style'); } }).addSubject(new CSSStyleSubject(root, "weak", "background-color: #000000; border-color: #000000;"))
       }
       return root;
@@ -1744,7 +1758,7 @@ Gauntlet = function() {
 
     onPlayerJoin: function(player) {
       player.vhealth = player.vweak = player.vscore = player.vkeys = player.vpotions = null; // reset any cached 'visual' values
-      player.type.dom.root.toggleClassName(this.active, true);
+      this.refreshSlots(this.players, this.mode); // (at once - nothing is drawn while the first level is loading)
       player.type.dom.score.update(this.formatScore(0));
       player.type.dom.health.update(this.formatHealth(0));
       this.refreshTreasure(player.type.dom.keys, 0);
@@ -1752,9 +1766,63 @@ Gauntlet = function() {
     },
 
     onPlayerLeave: function(player) {
-      player.type.dom.root.toggleClassName(this.active, false);
       player.type.dom.weak.stop();
-      this.deactivateHighScore();
+      this.refreshSlots(this.players, this.mode);
+      if (!this.anyJoined())
+        this.deactivateHighScore(); // only when everybody has left (the game is over) - not when one player leaves a game in progress
+    },
+
+    anyJoined: function() {
+      for(var n = 0 ; n < this.players.length ; n++) {
+        if (this.players[n].joined)
+          return true;
+      }
+      return false;
+    },
+
+    refreshSlots: function(players, mode) { // PRESS START (empty slot during a game), SPECTATING, or the player's values (PRD F5)
+      var n, k, p, state, view, classes = Coop.ScoreboardState.CLASSES;
+      this.mode = mode;
+      for(n = 0 ; n < players.length ; n++) {
+        p     = players[n];
+        state = Coop.ScoreboardState.slotState(p, mode);
+        if (state !== this.slots[n]) {
+          this.slots[n] = state;
+          view = Coop.ScoreboardState.VIEW[state];
+          for(k = 0 ; k < classes.length ; k++)
+            PLAYERS[n].dom.root.toggleClassName(classes[k], view.classes.indexOf(classes[k]) >= 0); // (by slot - an empty slot has no type)
+          PLAYERS[n].dom.status.update(view.status);
+        }
+      }
+    },
+
+    refreshLives: function(lives) {
+      if (lives !== this.vlives)
+        this.refreshTreasure(this.lives, this.vlives = lives);
+    },
+
+    onExtraLife: function() {
+      this.notice.show(Coop.ScoreboardState.NOTICE.EXTRA_LIFE, Coop.config.UI.NOTICE_FRAMES);
+      this.refreshNotice();
+    },
+
+    update: function() {
+      this.notice.tick();
+      this.refreshNotice();
+    },
+
+    clearNotice: function() {
+      this.notice.clear();
+      this.refreshNotice();
+    },
+
+    refreshNotice: function() {
+      if (this.notice.text !== this.vnotice) {
+        if (this.vnotice = this.notice.text)
+          this.noticeDom.update(this.vnotice).show();
+        else
+          this.noticeDom.hide();
+      }
     },
 
     formatHealth: function(n) { return to.string(Math.floor(n)); },
@@ -1808,8 +1876,9 @@ Gauntlet = function() {
     },
 
     refreshPlayerWeak: function(player) {
-      if (player.weak() != player.vweak) {
-        if (player.vweak = player.weak())
+      var weak = player.weak() && !player.spectating; // (a spectator has no health, but is not in danger)
+      if (weak != player.vweak) {
+        if (player.vweak = weak)
           player.type.dom.weak.play();
         else
           player.type.dom.weak.stop();

@@ -25,6 +25,9 @@
       RESPAWN_INVULNERABLE_FRAMES: 2 * FPS,
       SPAWN_SEARCH_RADIUS: 10,           // 空きマス探索の最大距離(タイル。機能設計 A4)
     }),
+    UI: Object.freeze({
+      NOTICE_FRAMES: 2 * FPS,            // 「EXTRA LIFE!」などの通知を表示するフレーム数(PRD F5)
+    }),
     MAX_PLAYERS: 4,
   });
 });
