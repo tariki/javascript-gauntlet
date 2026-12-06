@@ -7,7 +7,7 @@
   - 既存コード(`src/client/js/gauntlet.js`、`src/client/js/game/`): ES5。周囲の書き方に合わせ、`class` やアロー関数を混ぜない
   - 新規コード(`src/client/js/coop/`、`src/server/`、`scripts/`、`tests/`): ES2017(`class` / `const` / `async` など)。ES Modules は使わない(`docs/architecture.md` のモジュール形式)
 - 実行環境: ブラウザのみ(100%クライアントサイド)。任意の静的Webサーバーで動作する
-- パッケージマネージャー: npm(開発用の依存のみ。`package.json` / `package-lock.json`)。ブラウザ用のサードパーティライブラリは npm で入れず `src/client/js/game/vendor/` に同梱する(`docs/architecture.md`)
+- パッケージマネージャー: npm(開発用の依存と、中継サーバーの `ws`。`package.json` / `package-lock.json`)。ブラウザ用のサードパーティライブラリは npm で入れず `src/client/js/game/vendor/` に同梱する(`docs/architecture.md`)
 - テスト: `node:test`(`npm test`)と ESLint(`npm run lint`)。ゲーム本体はブラウザでの動作確認
 
 詳細な技術選定・ディレクトリ構成は `docs/architecture.md` と `docs/repository-structure.md` を参照。
@@ -20,13 +20,16 @@
   - `js/game/*.js` - 汎用ゲームエンジンの分割ソース → `js/game.js` に結合
   - `js/game/vendor/*.js` - サードパーティライブラリ → `js/vendor.js` に結合
   - `css/` `images/` `sounds/` `levels/` - アセット(リロードで即反映)
-- `src/server/` - 中継サーバー(フェーズ2で追加予定)
+- `src/server/` - 中継サーバー(Node.js + `ws`。`npm run relay` で `ws://localhost:8787/ws`。`src/client/js/coop/protocol.js` と `config.js` だけを共有する)
 
 ### 開発サーバーと結合ファイルの再生成
 
 ```bash
 # 開発サーバー起動(devcontainerでは8000番ポートを転送済み)
 npm run dev
+
+# 中継サーバー起動(オンライン用。8787番ポートを転送済み。relay:slow は往復遅延を約150ms 増やす)
+npm run relay
 ```
 
 - `npm run dev`(`scripts/dev-server.js`)は `src/client/` を配信し、すべての応答に `Cache-Control: no-store` を付ける。`<script>` の `?v=` は `PROTOCOL_VERSION` を上げるまで変えないため、キャッシュする静的サーバー(`python3 -m http.server` など)では書き換えた JS が反映されないことがある

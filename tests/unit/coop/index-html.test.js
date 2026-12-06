@@ -12,12 +12,13 @@ const scriptSrcs = Array.from(html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g), (
 const scriptPaths = scriptSrcs.map((src) => src.split('?')[0]);
 
 describe('index.html', () => {
-  it('src を持つ全ての <script> に、同じ値の ?v= が付いている', () => {
-    // 値は PROTOCOL_VERSION と同じにする(docs/repository-structure.md)。protocol.js の追加時に突き合わせる
+  it('src を持つ全ての <script> に、PROTOCOL_VERSION と同じ値の ?v= が付いている', () => {
+    // PROTOCOL_VERSION を上げたら全て書き換え、古いファイルがキャッシュから使われるのを防ぐ(docs/architecture.md)
+    const { PROTOCOL_VERSION } = require('../../../src/client/js/coop/protocol.js');
     const versions = scriptSrcs.map((src) => (/\?v=(\d+)$/.exec(src) || [])[1]);
     assert.ok(versions.length > 0);
     assert.ok(versions.every((v) => v !== undefined), `?v= のない script: ${scriptSrcs.join(', ')}`);
-    assert.equal(new Set(versions).size, 1, `?v= の値が揃っていない: ${versions.join(', ')}`);
+    assert.deepEqual([...new Set(versions)], [String(PROTOCOL_VERSION)], `?v= の値: ${versions.join(', ')}`);
   });
 
   it('js/coop/ の全ファイルを読み込んでいる', () => {

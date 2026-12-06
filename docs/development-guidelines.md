@@ -508,7 +508,7 @@ npm run lint
 | `npm run build:assets` | `node scripts/build-assets.js`(`--check` を付けると書き込まずに比較だけ行い、生成物が古ければ失敗する) |
 
 - `test:coverage` の除外パターンの波括弧(`{input-manager,...}`)は Node.js のグロブで展開される(Node.js v26 で、除外したファイルがカバレッジ表に出ないことを確認済み)
-- `start` / `relay` / `relay:slow` は中継サーバー(`src/server/relay.js`)の実装時に `package.json` へ追加する(現在は未定義)
+- `start` と `relay` は同じ(`start` は本番の PaaS が既定で使う名前)
 
 ### よく使うコマンド
 
