@@ -24,6 +24,49 @@ body {
 #instructions b { color: #DDD; }
 
 #gauntlet.menu #splash { display: inline-block; }
+
+/*********************************************/
+/* online: menu hint, joining, lobby (PRD F7) */
+/*********************************************/
+
+#online                 { position: absolute; left: 0; width: 75%; bottom: 3%; text-align: center; font-size: 1.2em; font-weight: bold; color: white; text-shadow: 1px 1px 0 black; display: none; }
+#online span            { cursor: pointer; }
+#online span:hover      { color: #F5FC00; }
+#online b               { color: #F90503; }
+#gauntlet.menu #online  { display: block; }
+
+#lobby                  { position: absolute; left: 0; top: 0; width: 75%; height: 100%; display: none; -webkit-box-sizing: border-box; -moz-box-sizing: border-box; box-sizing: border-box; padding: 6%; }
+#gauntlet.joining      #lobby,
+#gauntlet.lobby        #lobby,
+#gauntlet.disconnected #lobby { display: block; }
+#lobby .panel           { background: #111; border: 3px solid #F90503; border-radius: 0.5em; padding: 1.5em; color: white; font-size: 1.3em; user-select: text; }
+#lobby .title           { font-size: 1.5em; font-weight: bold; margin-bottom: 1em; color: #F5FC00; }
+#lobby .field           { margin: 0.5em 0; }
+#lobby label            { display: block; color: #CCC; }
+#lobby input            { display: block; width: 100%; font-size: 1.2em; padding: 0.2em; margin-top: 0.2em; background: black; color: white; border: 1px solid #666; -webkit-box-sizing: border-box; -moz-box-sizing: border-box; box-sizing: border-box; }
+#lobby input.code       { letter-spacing: 0.3em; text-transform: uppercase; }
+#lobby input.url        { font-size: 0.8em; margin-top: 0.4em; color: #AAA; }
+#lobby button           { font-size: 1em; font-weight: bold; padding: 0.3em 0.8em; margin: 0.5em 0.5em 0 0; background: #333; color: white; border: 1px solid #888; cursor: pointer; }
+#lobby button.primary   { background: #F90503; border-color: #F90503; }
+#lobby button:disabled  { background: #333; border-color: #555; color: #777; cursor: default; }
+#lobby .error           { color: #FF6666; min-height: 1.2em; margin-top: 0.5em; }
+#lobby .busy            { color: #F5FC00; min-height: 1.2em; margin-top: 0.5em; }
+#lobby .hint            { color: #888; font-size: 0.8em; margin-top: 0.8em; }
+#lobby .invite          { margin-bottom: 1em; }
+#lobby .member          { padding: 0.3em 0.5em; margin: 0.2em 0; border: 2px solid transparent; cursor: pointer; }
+#lobby .member.cursor   { border-color: white; }
+#lobby .member.taken    { opacity: 0.6; }
+#lobby .member.mine     { background: #333; }
+#lobby .member .character { display: inline-block; width: 7em; font-weight: bold; }
+#lobby .member.warrior  .character { color: #F90503; }
+#lobby .member.valkyrie .character { color: #08B4F0; }
+#lobby .member.wizard   .character { color: #F5FC00; }
+#lobby .member.elf      .character { color: #00FF03; }
+#lobby .unselected      { color: #CCC; margin-top: 0.5em; }
+#lobby .status          { margin-top: 0.8em; font-weight: bold; }
+#lobby .status button   { margin-left: 1em; }
+#lobby .flash           { color: #F5FC00; min-height: 1.2em; margin-top: 0.5em; }
+#lobby .message         { font-size: 1.2em; margin: 1em 0; }
 #gauntlet.help #canvas { opacity: 0.5; }
 
 /**************/

@@ -759,6 +759,11 @@ class Scoreboard {
 
 ### HostSession(新規・フェーズ2)
 
+**段階2の実装**(ロビーの部分。`src/client/js/coop/host-session.js`): ロビーの判定はセッションが持つ `Coop.Lobby.LobbyRoom` で行う(下のインターフェースの `onPeerJoined` / `onSelectCharacter` / `sendLobbyState` の代わりに、`onLobbyState(state)` で変化を `gauntlet.js` に知らせる)。
+- `new HostSession({ url, WebSocket?, getHighScore, onLobbyState(state), onClosed(reason: 'idle' | 'connection_lost') })`
+- `createRoom(name)` → `{ code }`(失敗は `code` と文言を持つエラー。接続は閉じる)、`state()`、`canStart()`、`selectCharacter(slot)`(ホスト自身。`{ ok, reason? }`)、`close()`(`leave_room`)
+- ゲストの `select_character` は受けた順に判定し、本人に `select_result`、成功なら全ゲストに `lobby_state`。範囲外のスロット・種別の違うデータは無視する
+
 **責務**:
 - 中継サーバーとの接続、部屋の作成
 - ゲストの参加・離脱をゲームの `joinPlayer` / `leavePlayer` に変換
@@ -791,6 +796,11 @@ class HostSession {
 
 ### GuestSession(新規・フェーズ2)
 
+**段階2の実装**(ロビーの部分。`src/client/js/coop/guest-session.js`):
+- `new GuestSession({ url, WebSocket?, onLobbyState(state), onSelectResult({ ok, reason }), onClosed(reason) })`
+- `joinRoom(code, name)` → `{ code, index }`(失敗は `code` と文言を持つエラー。接続は閉じる)、`lobbyState`(最後に受け取ったもの)、`selectCharacter(slot)`、`leave()`
+- ホスト(from 0)以外からの `relay`、形の違う `lobby_state` は捨てる
+
 **責務**:
 - 部屋への参加、キャラクター選択の送信
 - 自分の入力の送信(変化があったときのみ)
@@ -821,6 +831,19 @@ class GuestSession {
 ### Lobby(新規・フェーズ2)
 
 **責務**: 部屋作成/参加画面、表示名入力、キャラクター選択、招待URLのコピー、開始ボタン(ホストのみ)。画面は「UI設計」を参照
+
+**実装**(段階2):
+- `Coop.Lobby`(`lobby.js`、純粋): `LobbyRoom`(ホストが持つ正。`addMember` / `removeMember` / `select(index, slot)` → `{ok}` / `{ok: false, reason: 'taken' | 'invalid'}` / `canStart` / `toState(highScore)`)、`isLobbyState`、`view(state, myIndex, cursor)`(画面の表示用データ)、`inviteUrl`、`roomFromSearch`、`codeError`、`MESSAGE`
+- `Coop.LobbyView`(`lobby-view.js`、DOM): `showForm` / `formValues` / `setFormState` / `showLobby` / `flash` / `copy` / `showMessage` / `clear`。ボタンのクリックはコールバックで `gauntlet.js` に渡す
+- 状態遷移・キー操作・セッションの生成は `gauntlet.js`(`submitOnlineForm` / `createSession` / `refreshLobby` / `selectCharacter` / `leaveOnline` など)。`Coop.LobbyView` とセッションは初回使用時に作る
+- キャラクターの選び直しはできる(前に選んでいたものは空く)。選択を外す操作はない
+- 段階2では、ホストが START(S キー)を押すと「オンラインのゲーム開始は次の段階で対応します」を表示する(`game_start` 以降は段階3)
+
+### RelayConnection(新規・フェーズ2)
+
+**実装**: `src/client/js/coop/relay-connection.js`(`Coop.RelayConnection`)
+
+**責務**: 中継サーバーとの WebSocket 接続。`open()`(10秒で `CONNECTION_FAILED`)、`request(message, okType)`(応答か `error` を待つ。`error` は `code` と `Protocol.ERROR_TEXT` の文言を持つエラーで reject)、`send` / `on(type)` / `onClose`(想定外の切断で1回だけ `'connection_lost'`)/ `close()`。10秒ごとに `ping`、最後の受信から30秒で切断扱い(`Coop.config.NET`)。WebSocket のコンストラクタとタイマーは注入できる
 
 ### RelayServer(新規・フェーズ2、Node.js)
 
@@ -1010,11 +1033,11 @@ stateDiagram-v2
     booting --> menu: リソース読込完了(ready)
 
     menu --> starting: 1〜4キー / ゲームパッドStart(ローカル開始)
-    menu --> lobby: 「部屋を作る」(Hキー)
+    menu --> joining: 「部屋を作る」(Hキー。host。名前を入力してから作成する)
     menu --> joining: 「部屋に参加」(Jキー)/ URLに ?room=CODE があれば onready の末尾で自動で(join)
 
-    joining --> lobby: 参加成功
-    joining --> menu: 失敗(満員/存在しない/バージョン違い)を表示後
+    joining --> lobby: 作成・参加の成功(joined)
+    joining --> menu: BACK / ESC(cancel。失敗は入力画面に表示し、直して再送できる)
 
     lobby --> starting: ホストが開始(全員キャラクター選択済み)
     lobby --> menu: 退出(ゲスト) / 部屋を閉じる(ホスト)
@@ -1045,16 +1068,16 @@ state-machine.js は遷移先を「イベント × 遷移元」ごとに1つし�
 
 | イベント | from | to | 用途 |
 |---|---|---|---|
-| `host` | `menu` | `lobby` | 部屋を作る |
+| `host` | `menu` | `joining` | 部屋を作る(入力画面で名前を入れてから `create_room`。入力画面は参加と共通で、部屋コードの欄がない) |
 | `join` | `menu` | `joining` | 部屋に参加する。招待URLで開いた場合は `onready` の末尾で自動で呼ぶ。`onmenu` の中で呼ぶと、入れ子の遷移の後に外側の `onenterstate` が画面のクラスを `menu` に戻してしまう(state-machine.js の `enterState` は `on<状態>` の後に `onenterstate` を呼ぶ)。`ready` は `booting` からのみのため、`booting` から直接 `joining` へは行かない |
-| `joined` | `joining` | `lobby` | 参加成功 |
-| `cancel` | `joining` / `lobby` | `menu` | 参加失敗・ロビーからの退出 |
+| `joined` | `joining` | `lobby` | 部屋の作成・参加の成功 |
+| `cancel` | `joining` / `lobby` | `menu` | 入力画面の BACK / ESC、ロビーからの退出(ホストは部屋を閉じる)。接続中に戻った場合、後から作成・参加できても、すぐに部屋を出る |
 | `start` | `menu` / `lobby` | `starting` | 既存イベントの from に `lobby` を追加 |
 | `quit` | `playing` | `lost` | 既存のまま(ローカルのみ) |
 | `leave` | `loading` / `playing` / `help` / `lost` / `won` | `menu` | オンラインの ESC →Y(ホストは部屋を閉じる、ゲストは退出)。`onfinish` と同じ後始末をする |
 | `finish` | `won` / `lost` | `menu` | 既存のまま(ローカルのみ) |
 | `backtolobby` | `won` / `lost` | `lobby` | オンラインの演出終了後。`onfinish` と同じ後始末をし、部屋は維持する |
-| `disconnect` | すべて(from 省略 = ワイルドカード) | `disconnected` | ゲストがホストを失った |
+| `disconnect` | すべて(from 省略 = ワイルドカード) | `disconnected` | ゲストがホストを失った。ホスト・ゲストとも、部屋の期限切れ・接続断でも使う |
 | `dismiss` | `disconnected` | `menu` | エラー表示を閉じる |
 
 - 既存の状態(booting / menu / starting / loading / playing / help / lost / won)はそのまま使う
@@ -1287,6 +1310,10 @@ while team.lives > 0 and 観戦中のプレイヤーがいる and 操作可能�
 - 招待URLから開いた場合は部屋コードが入力済み
 - 部屋コードは入力時に大文字へ変換し、`^[2-9A-HJKMNP-Z]{6}$` に合わない場合は「部屋コードは6文字の英数字です」と表示する
 - 表示名は前回の値(localStorage)を初期値にする
+- 部屋を作る(H)ときも同じ画面を使い、部屋コードの欄を出さない(見出しは HOST AN ONLINE GAME、ボタンは [HOST])
+- Enter で送信、ESC で戻る。送信中は「CONNECTING...」を表示し、二重に送らない。IME の変換の確定・取り消しの Enter / ESC は送信・戻るにしない
+- 招待URLをクリップボードにコピーできない環境(http の LAN 配信など)では、URL の欄を選択して「PRESS CTRL+C (CMD+C) TO COPY THE URL」を表示する
+- 作成・参加の失敗(接続できない・部屋が見つからない・満員・混雑・バージョン違い)は、この画面に理由を表示して留まる(直して再送できる)
 
 ### ロビー画面(lobby)
 
@@ -1402,11 +1429,11 @@ while team.lives > 0 and 観戦中のプレイヤーがいる and 操作可能�
 
 | エラー種別 | 処理 | ユーザーへの表示 |
 |-----------|------|-----------------|
-| 中継サーバーに接続できない | 部屋作成/参加を中止しメニューへ | 「サーバーに接続できません。時間をおいて再度お試しください」 |
-| 部屋が見つからない | 参加を中止しメニューへ | 「部屋が見つかりません。コードを確認してください」 |
-| 部屋が満員 | 参加を中止しメニューへ | 「この部屋は満員です(4/4)」 |
-| 部屋数の上限 | 部屋作成を中止しメニューへ | 「サーバーが混み合っています。時間をおいて再度お試しください」 |
-| バージョン違い | 参加を中止しメニューへ | 「ゲームのバージョンが異なります。ページを再読み込みしてください」 |
+| 中継サーバーに接続できない | 部屋作成/参加を中止し、入力画面に表示(BACK でメニューへ) | 「サーバーに接続できません。時間をおいて再度お試しください」 |
+| 部屋が見つからない | 参加を中止し、入力画面に表示 | 「部屋が見つかりません。コードを確認してください」 |
+| 部屋が満員 | 参加を中止し、入力画面に表示 | 「この部屋は満員です(4/4)」 |
+| 部屋数の上限 | 部屋作成を中止し、入力画面に表示 | 「サーバーが混み合っています。時間をおいて再度お試しください」 |
+| バージョン違い | 参加を中止し、入力画面に表示 | 「ゲームのバージョンが異なります。ページを再読み込みしてください」 |
 | 選択したキャラクターが使用中 | 選択を取り消す | 「そのキャラクターは選択済みです」 |
 | ゲストの切断 | ホストで leavePlayer。ゲームは続行 | ホスト・他ゲスト: 「[名前]が退出しました」(2秒) |
 | ホストの切断 | 部屋を破棄、ゲストはゲーム終了 | 「ホストが退出しました」→ OKでタイトルへ |

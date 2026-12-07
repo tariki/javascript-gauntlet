@@ -17,7 +17,7 @@ const JS_DIR = path.resolve(__dirname, '../../src/client/js');
 const SCRIPTS = [
   'game/base.js', 'game/game.js', 'game/pubsub.js', 'game/key.js', 'game/math.js',
   'game/vendor/state-machine.js',
-  'coop/config.js', 'coop/team-rules.js', 'coop/targeting.js', 'coop/collision.js', 'coop/camera.js', 'coop/spawn.js',
+  'coop/config.js', 'coop/protocol.js', 'coop/lobby.js', 'coop/team-rules.js', 'coop/targeting.js', 'coop/collision.js', 'coop/camera.js', 'coop/spawn.js',
   'coop/input-state.js', 'coop/join.js', 'coop/input-manager.js', 'coop/scoreboard-state.js',
   'gauntlet.js',
 ];
@@ -114,9 +114,10 @@ function monsterPixel(name) { return PIXEL.MONSTER | (MONSTER_INDEX[name] << 4);
  * gauntlet.js を読み込み、メニューで 1 キー(Warrior)を押してゲームを開始する。
  *
  * @param {{ search?: string, placements?: Array<[number, number, number]>, nlevel?: number, menu?: boolean,
- *           tw?: number, th?: number }} [options]
+ *           tw?: number, th?: number, coop?: object }} [options]
  *   search: URL のクエリ(例: '?players=4')、placements: レベルに置く物、nlevel: 開始するレベル番号、
- *   menu: 真ならメニューのまま返す(1 キーを押さない)、tw / th: レベルの大きさ(タイル。既定 30×30)
+ *   menu: 真ならメニューのまま返す(1 キーを押さない)、tw / th: レベルの大きさ(タイル。既定 30×30)、
+ *   coop: Coop に足す・差し替えるもの(偽の LobbyView / HostSession / GuestSession / RELAY_URL など)
  * @returns {{ game: object, sandbox: object, input: object }}
  *   input: 偽のキーボード・マウス・ゲームパッドの操作(keyDown / keyUp / mouseDown / blur / hide / setGamepad / removeGamepad)
  */
@@ -138,7 +139,9 @@ function startGame(options) {
       addEventListener: documentTarget.addEventListener,
       createElement() { return stub; },
     },
-    location: { search: opts.search || '' },
+    location: { search: opts.search || '', href: 'http://localhost:8000/index.html' + (opts.search || '') },
+    URL,
+    URLSearchParams,
     $: () => stub,
     Animator: function() { return stub; },
     CSSStyleSubject: function() { return stub; },
@@ -149,6 +152,7 @@ function startGame(options) {
   sandbox.addEventListener = windowTarget.addEventListener;
   vm.createContext(sandbox);
   for (const file of SCRIPTS) {
+    if (file === 'gauntlet.js') Object.assign(sandbox.Coop, opts.coop);   // ブラウザ専用の Coop.*(LobbyView・セッション)の差し替え
     vm.runInContext(fs.readFileSync(path.join(JS_DIR, file), 'utf8'), sandbox, { filename: file });
   }
 
@@ -225,7 +229,25 @@ function movePlayer(game, player, x, y) {
   game.map.occupy(x, y, player);
 }
 
+/**
+ * cfg.keys のうち、今の状態でそのキーに対応するものを実行する(Game.Key.map はスタブのため)。
+ * @param {{ game: object, sandbox: object }} env - startGame の戻り値
+ * @param {string} name - Game.Key の名前(例: 'RETURN')
+ * @param {'up'|'down'} [mode] - 既定 'up'
+ * @returns {boolean} 対応するものがあった
+ */
+function pressKey(env, name, mode) {
+  const game = env.game;
+  const code = env.sandbox.Game.Key[name];
+  const entry = game.cfg.keys.find((k) => (k.mode || 'up') === (mode || 'up') &&
+    (k.key === code || (k.keys && k.keys.includes(code))) &&
+    (!k.state || k.state === game.current || (Array.isArray(k.state) && k.state.includes(game.current))));
+  if (!entry) return false;
+  entry.action.call(game, code, false);
+  return true;
+}
+
 module.exports = {
   TILE, START_TILE, DIR: { RIGHT: 2, DOWN: 4 },
-  startGame, advance, draw, tileOf, movePlayer, treasurePixel, monsterPixel, gamepad,
+  startGame, advance, draw, pressKey, tileOf, movePlayer, treasurePixel, monsterPixel, gamepad,
 };

@@ -27,6 +27,12 @@
     }),
     UI: Object.freeze({
       NOTICE_FRAMES: 2 * FPS,            // 「EXTRA LIFE!」などの通知を表示するフレーム数(PRD F5)
+      COPIED_MS: 2000,                   // 招待URLのコピー後に「COPIED!」を表示する時間(ミリ秒)
+    }),
+    NET: Object.freeze({
+      PING_INTERVAL_MS: 10000,           // クライアントの ping の間隔(docs/architecture.md の死活確認)
+      RECEIVE_TIMEOUT_MS: 30000,         // 最後の受信からこの時間たったら「接続が切れました」
+      REQUEST_TIMEOUT_MS: 10000,         // 接続・部屋の作成/参加の応答を待つ時間
     }),
     MAX_PLAYERS: 4,
   });

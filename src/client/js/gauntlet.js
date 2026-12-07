@@ -106,6 +106,7 @@ Gauntlet = function() {
         SCORE:   "gauntlet.score",
         WHO:     "gauntlet.who"
       },
+      NAME_STORAGE = "gauntlet.name", // online display name (not in STORAGE, so a version change does not clear it)
       DEBUG = {
         RESET:      Game.qsBool("reset"),
         GRID:       Game.qsBool("grid"),
@@ -169,7 +170,13 @@ Gauntlet = function() {
         { name: 'lose',   from: 'playing',               to: 'lost'     }, // player died
         { name: 'quit',   from: 'playing',               to: 'lost'     }, // player quit
         { name: 'win',    from: 'playing',               to: 'won'      }, // player won
-        { name: 'finish', from: ['won', 'lost'],         to: 'menu'     }  // back to menu
+        { name: 'finish', from: ['won', 'lost'],         to: 'menu'     }, // back to menu
+        { name: 'host',       from: 'menu',              to: 'joining'      }, // online: enter a name, then create a room (PRD F7)
+        { name: 'join',       from: 'menu',              to: 'joining'      }, // online: enter a room code and a name, then join the room
+        { name: 'joined',     from: 'joining',           to: 'lobby'        }, // online: the room was created/joined
+        { name: 'cancel',     from: ['joining', 'lobby'], to: 'menu'        }, // online: back to the menu (the host closes the room)
+        { name: 'disconnect',                            to: 'disconnected' }, // online: the room closed or the connection was lost (from any state)
+        { name: 'dismiss',    from: 'disconnected',      to: 'menu'         }  // online: OK on the disconnected message
       ]
     },
 
@@ -259,7 +266,17 @@ Gauntlet = function() {
       { key: Game.Key.ESC,    mode: 'up',   state: 'playing', action: function()    { this.quit();                     } },
       { key: Game.Key.ESC,    mode: 'up',   state: 'help',    action: function()    { this.resume();                   } },
       { key: Game.Key.RETURN, mode: 'up',   state: 'help',    action: function()    { this.resume();                   } },
-      { key: Game.Key.SPACE,  mode: 'up',   state: 'help',    action: function()    { this.resume();                   } }
+      { key: Game.Key.SPACE,  mode: 'up',   state: 'help',    action: function()    { this.resume();                   } },
+      { key: Game.Key.H,      mode: 'up',   state: 'menu',    action: function()    { this.host();                     } },
+      { key: Game.Key.J,      mode: 'up',   state: 'menu',    action: function()    { this.join();                     } },
+      { key: Game.Key.RETURN, mode: 'up',   state: 'joining', action: function()    { this.submitOnlineForm();         } },
+      { key: Game.Key.ESC,    mode: 'up',   state: 'joining', action: function()    { this.cancel();                   } },
+      { key: Game.Key.LEFT,   mode: 'down', state: 'lobby',   action: function()    { this.moveLobbyCursor(-1);        } },
+      { key: Game.Key.RIGHT,  mode: 'down', state: 'lobby',   action: function()    { this.moveLobbyCursor(1);         } },
+      { key: Game.Key.RETURN, mode: 'up',   state: 'lobby',   action: function()    { this.selectCharacter(this.online.cursor); } },
+      { key: Game.Key.S,      mode: 'up',   state: 'lobby',   action: function()    { this.startOnline();              } },
+      { key: Game.Key.ESC,    mode: 'up',   state: 'lobby',   action: function()    { this.cancel();                   } },
+      { keys: [Game.Key.RETURN, Game.Key.ESC, Game.Key.SPACE], mode: 'up', state: 'disconnected', action: function() { this.dismiss(); } }
     ]
 
   };
@@ -340,6 +357,7 @@ Gauntlet = function() {
         this.teamRules   = this.createTeamRules();
         this.input       = this.createInput();
         this.pendingJoins = []; // controllers that asked to join while joining was on hold (e.g. during the exit animation)
+        this.online      = { mode: null, session: null, view: null, code: null, myIndex: null, state: null, cursor: 0, busy: false }; // online room and lobby (PRD F7)
         this.viewport    = new Viewport();
         this.scoreboard  = new Scoreboard(cfg.levels[this.loadLevel()], this.loadHighScore(), this.loadHighWho(), this.team.players);
         this.render      = new Render(resources.images);
@@ -384,6 +402,11 @@ Gauntlet = function() {
       this.runner.start();
       if (Game.Math.between(DEBUG.LEVEL, 0, cfg.levels.length-1))
         this.start(PLAYER[DEBUG.PLAYER], DEBUG.LEVEL); 
+      $('online-host').on('click', function() { if (this.is('menu')) this.host(); }.bind(this));
+      $('online-join').on('click', function() { if (this.is('menu')) this.join(); }.bind(this));
+      var room = Coop.Lobby.roomFromSearch(location.search);
+      if ((room !== null) && this.is('menu'))
+        this.join(room); // opened with an invite URL (?room=CODE)
     },
 
     onmenu: function(event, previous, current) {
@@ -543,6 +566,163 @@ Gauntlet = function() {
       this.scoreboard.refreshSlots(players, Coop.ScoreboardState.MODE.MENU); // back to PRESS N TO START
       this.scoreboard.clearNotice();
     },
+
+    //---------------------------------------------
+    // ONLINE: CREATING/JOINING A ROOM AND THE LOBBY (PRD F7)
+    //---------------------------------------------
+
+    lobbyView: function() { // created on first use (DOM only - the tests replace Coop.LobbyView)
+      var self = this;
+      if (!this.online.view) {
+        this.online.view = new Coop.LobbyView($('lobby'), {
+          submit: function()     { self.submitOnlineForm();     },
+          back:   function()     { if (self.can('cancel'))  self.cancel();  },
+          select: function(slot) { self.selectCharacter(slot);  },
+          copy:   function()     { self.copyInviteUrl();        },
+          start:  function()     { self.startOnline();          },
+          leave:  function()     { if (self.can('cancel'))  self.cancel();  },
+          ok:     function()     { if (self.can('dismiss')) self.dismiss(); }
+        }, Coop.config.UI, Coop.Lobby.CHARACTERS);
+      }
+      return this.online.view;
+    },
+
+    onenterjoining: function(event, previous, current, code) {
+      this.online.mode = (event === 'host') ? 'host' : 'join';
+      this.online.busy = false;
+      this.lobbyView().showForm({ mode: this.online.mode, code: code || '', name: this.storage[NAME_STORAGE] || '', error: null });
+    },
+
+    submitOnlineForm: function() {
+      var request, self = this, online = this.online, view = this.lobbyView(), values = view.formValues(),
+          error = (online.mode === 'join') ? Coop.Lobby.codeError(values.code) : null,
+          session;
+      if (!this.is('joining') || online.busy)
+        return;
+      if (error)
+        return view.setFormState(false, error);
+      if (values.name.trim())
+        this.storage[NAME_STORAGE] = values.name.trim();
+      else
+        delete this.storage[NAME_STORAGE];
+      online.busy = true;
+      view.setFormState(true);
+      session = online.session = this.createSession(online.mode);
+      request = (online.mode === 'host') ? session.createRoom(values.name) : session.joinRoom(values.code, values.name);
+      request.then(function(result) {
+        if ((online.session !== session) || !self.is('joining')) // went back while connecting
+          return self.closeSession(session, online.mode);
+        online.busy    = false;
+        online.code    = result.code;
+        online.myIndex = (online.mode === 'host') ? Coop.Protocol.PEER.HOST : result.index;
+        online.state   = (online.mode === 'host') ? session.state() : session.lobbyState;
+        self.joined();
+      }, function(err) {
+        if (online.session !== session)
+          return;
+        online.session = null;
+        online.busy    = false;
+        if (self.is('joining'))
+          view.setFormState(false, Coop.Protocol.ERROR_TEXT[err.code] || Coop.Lobby.MESSAGE.CONNECTION_FAILED);
+      });
+    },
+
+    createSession: function(mode) {
+      var session, self = this, online = this.online,
+          options = {
+            url:            Coop.RELAY_URL,
+            getHighScore:   function()       { return self.loadHighScore(); },
+            onLobbyState:   function(state)  { if (online.session === session) { online.state = state; self.refreshLobby(); } },
+            onSelectResult: function(result) { if ((online.session === session) && !result.ok && self.is('lobby')) self.lobbyView().flash(Coop.Lobby.MESSAGE.TAKEN); },
+            onClosed:       function(reason) { if (online.session === session) self.onOnlineClosed(reason); }
+          };
+      session = (mode === 'host') ? new Coop.HostSession(options) : new Coop.GuestSession(options);
+      return session;
+    },
+
+    closeSession: function(session, mode) {
+      if (mode === 'host')
+        session.close(); // (closes the room - every guest gets "the host left")
+      else
+        session.leave();
+    },
+
+    onenterlobby: function(event, previous, current) {
+      var n, members = this.online.state ? this.online.state.members : [];
+      this.online.cursor = 0;
+      for(n = 0 ; n < members.length ; n++) {
+        if ((members[n].index === this.online.myIndex) && (members[n].slot !== null))
+          this.online.cursor = members[n].slot;
+      }
+      this.refreshLobby();
+    },
+
+    refreshLobby: function() {
+      var online = this.online;
+      if (this.is('lobby')) {
+        this.lobbyView().showLobby({
+          code: online.code,
+          url:  Coop.Lobby.inviteUrl(location.href, online.code),
+          view: Coop.Lobby.view(online.state, online.myIndex, online.cursor)
+        });
+      }
+    },
+
+    moveLobbyCursor: function(dir) {
+      this.online.cursor = Coop.Lobby.moveCursor(this.online.cursor, dir);
+      this.refreshLobby();
+    },
+
+    selectCharacter: function(slot) { // the host decides (the guest's choice is checked by the host - select_result)
+      var online = this.online;
+      if (!this.is('lobby') || !online.state)
+        return;
+      online.cursor = slot;
+      if (online.mode === 'host') {
+        if (!online.session.selectCharacter(slot).ok)
+          this.lobbyView().flash(Coop.Lobby.MESSAGE.TAKEN);
+      }
+      else {
+        online.session.selectCharacter(slot);
+      }
+      this.refreshLobby();
+    },
+
+    copyInviteUrl: function() {
+      var view = this.lobbyView();
+      if (this.is('lobby'))
+        view.copy(Coop.Lobby.inviteUrl(location.href, this.online.code)).then(function() { view.flash('COPIED!'); }, function() { view.flash(Coop.Lobby.MESSAGE.COPY_MANUALLY, 5000); });
+    },
+
+    startOnline: function() { // starting the game in sync with the guests comes with PRD F6 (stage 3)
+      if (this.is('lobby') && (this.online.mode === 'host') && this.online.session.canStart())
+        this.lobbyView().flash(Coop.Lobby.MESSAGE.START_PENDING, 4000);
+    },
+
+    oncancel: function(event, previous, current) {
+      this.leaveOnline();
+    },
+
+    leaveOnline: function() {
+      var online = this.online, session = online.session;
+      online.session = null;
+      online.state   = null;
+      online.code    = null;
+      online.myIndex = null;
+      online.busy    = false;
+      if (session)
+        this.closeSession(session, online.mode);
+      if (online.view)
+        online.view.clear();
+    },
+
+    onOnlineClosed: function(reason) { // the room closed (host left, idle) or the connection was lost
+      this.leaveOnline();
+      this.disconnect(Coop.Lobby.closedText(reason));
+    },
+
+    onenterdisconnected: function(event, previous, current, text) { this.lobbyView().showMessage(text); },
+    onleavedisconnected: function(event, previous, current)       { this.lobbyView().clear();           },
 
     onenterhelp: function(event, previous, current, msg) { $('help').update(msg).show(); setTimeout(this.autoresume.bind(this), 4000); },
     onleavehelp: function(event, previous, current)      { $('help').hide();                                                           },
