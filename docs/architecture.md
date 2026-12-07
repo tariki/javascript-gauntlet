@@ -414,6 +414,7 @@ module.exports = [
 - 中継サーバーの判定は ping を送るときに前回の pong の有無を見るため、応答が途絶えてから切断まで最大約60秒かかる
 - クライアントの ping はクライアント〜中継サーバー間の往復遅延の測定(デバッグ表示)にも使う。中継サーバーが自分で `pong` を返すため、ホストまでの往復遅延と `LATENCY_MS` は含まれない
 - **ホストまでの往復遅延**(性能要件の「往復遅延」): `?perf=1` のときだけ、ゲストは `relay` で `perf_ping {t}` をホストへ送り、ホストは同じ `t` を `perf_pong` で返す。ゲストはその往復時間を記録する(中継サーバーの `LATENCY_MS` も含まれる)
+- 判定は「最後の受信から30秒」かつ「応答のない ping を送ってから10秒以上」のときに切断扱いにする(`relay-connection.js` の `tick`)。背面のタブでタイマーが間引かれて ping が送れなかった間は pong も来ないため、間引かれた後の最初の判定ではまず ping を送って応答を待つ。応答待ちの `create_room` / `join_room` は、切断されたら時間切れを待たずに失敗にする
 - 判定は「最後の受信からの経過時間」で行い、受信は WebSocket のイベントで記録する。ブラウザは背面のタブのタイマーを間引くため、ping の送信が遅れても応答待ちの判定がずれないようにする(判定自体もタイマーで行うため、背面のタブでは遅れて判定されることがあるが、誤って早く切断することはない)
 - ロビーで待っている間も ping が流れるため、ホスティング先のアイドルタイムアウトで切られない
 
@@ -574,6 +575,7 @@ module.exports = [
 
 - **方法**: テスト内で中継サーバーを空きポートで起動し、`ws` クライアント2〜4本で接続する
 - **対象**: 部屋作成 → 参加 → JSON/バイナリ中継 → ゲスト退出 → ホストの `leave_room` / 切断による部屋破棄と全ゲストへの `room_closed`、満員・存在しない部屋・部屋数上限・バージョン違い・Origin 不許可・サイズ/レート超過・ゲストの宛先の強制・ゲストからの SNAPSHOT の拒否・部屋に入らない接続の切断・ping の応答なしでの切断・`MAX_ROOMS_PER_IP` と接続数上限(HTTP 503)・`TRUSTED_PROXY_HOPS` による接続元 IP の決定・`ROOM_IDLE_MINUTES` による自動終了(テストでは短い値を渡す)
+- **ロビー**: `HostSession` / `GuestSession` に Node.js の `ws`(Origin を付けたもの)を注入し、本物の中継サーバーで部屋の作成・参加・キャラクター選択の競合・退出・期限切れ・接続断を確かめる(`tests/integration/lobby.test.js`)
 - **負荷**: 10部屋 × 4接続で中継遅延を測る(性能要件)。テストはすべて 127.0.0.1 から接続するため、`createRelayServer(options)` で `MAX_CONNECTIONS_PER_IP` と `MAX_ROOMS_PER_IP` を緩めて起動する
 
 ### E2Eテスト
@@ -585,6 +587,7 @@ module.exports = [
 
 - DOM・Canvas・グローバルに強く依存しており、ユニットテストは書かない
 - 振る舞いの回帰は統合テスト `tests/integration/gauntlet.test.js` で検出する。本物の `gauntlet.js` を Node.js の `vm` で読み込み、DOM・Canvas・音はスタブ、レベルは合成したピクセルで動かす(`tests/helpers/gauntlet-vm.js`)。ブラウザを使わないため CI でも動く
+- オンラインの画面の状態遷移(`joining` / `lobby` / `disconnected`)は、vm に偽の `LobbyView` とセッションを渡して確かめる(`tests/integration/gauntlet-lobby.test.js`。`startGame({ coop })` で `Coop.*` を差し替え、`pressKey` で `cfg.keys` を実行する)
 - 見た目・音・操作感は統合テストでは確かめられないため、変更時は手動でも「1人プレイが既存どおり動くこと」(PRD F1)を回帰確認する
 - 複雑なロジック(出口の二重処理の判定、衝突の除外条件など)は `src/client/js/coop/` に純粋関数として切り出してテスト可能にする、を原則とする
 - ESC キーの処理(`onbeforequit` の `confirm()`、`gauntlet.js:403-406`)は、オンライン時は画面内の確認表示に差し替える

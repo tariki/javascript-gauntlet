@@ -348,7 +348,9 @@
 | `CueBuffer` | Cue を蓄積し、上限(255件)を超えたときにまとめる・捨てる |
 | `PlayerViewAdapter` | ゲストで、受信したプレイヤー情報を既存の `Scoreboard` / `Render` が読める形に包む |
 | `InputManager` | キーボード・ゲームパッド・リモート入力をスロットに割り当てる |
-| `LobbyView` | ロビー・参加画面・エラー表示の DOM 操作 |
+| `LobbyView` | 部屋の作成・参加の入力画面、ロビー、切断の表示の DOM 操作 |
+| `LobbyRoom`(`Coop.Lobby`) | ホストが持つロビーの正。メンバー・キャラクター選択の重複判定・開始条件 |
+| `RelayConnection` | 中継サーバーとの WebSocket 接続。JSON の送受信と死活確認(ping・30秒で切断扱い) |
 | `Scoreboard`(既存・拡張) | 画面右側のスコアボード。4人分の状態とチーム残機を表示する |
 
 一覧と公開名は `docs/repository-structure.md` の「src/client/js/coop/」節。

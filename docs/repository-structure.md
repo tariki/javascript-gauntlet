@@ -71,6 +71,8 @@ javascript-gauntlet/
 | `config.js` | 設定 | ○ | 定数(チーム残機・無敵時間・送信間隔など。`FPS` / `TILE` / `VIEWPORT` の複製を含む) |
 | `relay-url.js` | 設定 | ×(テストしない) | 中継サーバーの接続先URL(本番配信時はこのファイルだけを書き換える。`src/server/` からは読み込まない)。`?relay=` による上書き(localhost のときだけ)のため `location` に依存する。ブラウザ専用としてテストせず、カバレッジの集計からも除く |
 | `protocol.js` | Protocol | ○ | `PROTOCOL_VERSION`、メッセージ種別、エラーコード(`ERROR`)、サウンド番号表(`SOUND`)と FX 番号表(`FX`)、INPUT/SNAPSHOT のエンコード/デコード、部屋コード形式、表示名の正規化。現在は中継に必要な部分(`PEER` / `MSG` / `INPUT_LENGTH` / `ERROR` / `ERROR_TEXT` / `ROOM_CODE` / `normalizeRoomCode` / `normalizeName` / `defaultName`)まで実装済みで、エンコード/デコードと番号表は F6 で追加する |
+| `lobby.js` | ロジック | ○ | `Coop.Lobby`: ロビーの判定(`LobbyRoom`: メンバー・キャラクター選択の重複判定・開始条件・`lobby_state` の生成)、ゲストが受け取る `lobby_state` の検査、ロビー画面の表示用データ(`view`)、招待URL・`?room=`・部屋コードの形式の文言、クライアント側の文言(`MESSAGE`)
+| `relay-connection.js` | ネットワーク | ○ | `Coop.RelayConnection`: 中継サーバーとの WebSocket 接続(JSON の送受信、要求と応答の対応付け、10秒ごとの ping、30秒受信がなければ切断扱い)。WebSocket のコンストラクタとタイマーを注入してテストする |
 | `team-rules.js` | ロジック | ○ | `TeamRules`: チーム残機・復活・観戦・ゲームオーバー・出口ルール |
 | `targeting.js` | ロジック | ○ | 最も近い操作可能プレイヤーの選択 |
 | `collision.js` | ロジック | ○ | `Map.occupied` でプレイヤーとの判定を飛ばす条件(`skipPlayer`。武器のすり抜け・重なり済みの相手・マップ外)、射撃で宝が壊れるかの判定(`destroysTreasure`) |
@@ -86,9 +88,9 @@ javascript-gauntlet/
 | `player-view-adapter.js` | プレゼンテーション | ○ | ゲスト用。`PlayerView` を既存の `Scoreboard` / `Render.player` が読める形に包む。スロットごとの作業用キャンバスは、コンストラクタで受け取った生成関数で作る(`gauntlet.js` は `Game.createCanvas` を渡す。`document` に直接依存しない) |
 | `perf.js` | 計測 | ○ | `Coop.Perf`: `?perf=1` のときだけ使う集計(1秒ごとの描画回数・`update` 回数、rAF ごとの処理時間の p95、スナップショットの生成時間、入力反映の遅延)。値は `gauntlet.js` の `game.onstats` とセッションから受け取る |
 | `input-manager.js` | 入力 | × | `InputManager`: キーボード2スキーム・Gamepad API・リモート入力の管理 |
-| `host-session.js` | ネットワーク | × | `HostSession`: WebSocket 接続、部屋作成、スナップショット送信 |
-| `guest-session.js` | ネットワーク | × | `GuestSession`: 部屋参加、入力送信、スナップショット受信 |
-| `lobby-view.js` | プレゼンテーション | × | ロビー画面・参加画面・エラー表示の DOM 操作 |
+| `host-session.js` | ネットワーク | × | `HostSession`: 部屋作成、ロビーの判定(`LobbyRoom`)と `lobby_state` の配信、スナップショット送信(F6)。ロビーの部分は WebSocket を注入し、本物の中継サーバーで統合テストする(`tests/integration/lobby.test.js`。カバレッジの集計からは除く) |
+| `guest-session.js` | ネットワーク | × | `GuestSession`: 部屋参加、キャラクター選択の送信、`lobby_state` の受信、入力送信・スナップショット受信(F6)。テストは `host-session.js` と同じ |
+| `lobby-view.js` | プレゼンテーション | × | 部屋の作成・参加の入力画面、ロビー画面、切断の表示の DOM 操作(表示用データは `Coop.Lobby.view`。キー操作は `gauntlet.js` の `cfg.keys`) |
 
 **公開名**(ファイル名は kebab-case、公開名は下表。命名の一般規則は「命名規則」節):
 
@@ -104,7 +106,8 @@ javascript-gauntlet/
 | `perf.js` | `Coop.Perf` | `input-manager.js` | `Coop.InputManager` |
 | `host-session.js` | `Coop.HostSession` | `guest-session.js` | `Coop.GuestSession` |
 | `lobby-view.js` | `Coop.LobbyView` | `join.js` | `Coop.Join` |
-| `scoreboard-state.js` | `Coop.ScoreboardState` | | |
+| `scoreboard-state.js` | `Coop.ScoreboardState` | `lobby.js` | `Coop.Lobby` |
+| `relay-connection.js` | `Coop.RelayConnection` | | |
 
 **モジュール形式**: `docs/architecture.md` の「モジュール形式」に従う(ブラウザでは `Coop.*`、Node.js では `module.exports`)。
 
@@ -124,6 +127,8 @@ javascript-gauntlet/
 <script src="js/coop/config.js?v=1"></script>
 <script src="js/coop/relay-url.js?v=1"></script>
 <script src="js/coop/protocol.js?v=1"></script>
+<script src="js/coop/lobby.js?v=1"></script>
+<script src="js/coop/relay-connection.js?v=1"></script>
 <script src="js/coop/team-rules.js?v=1"></script>
 <script src="js/coop/targeting.js?v=1"></script>
 <script src="js/coop/collision.js?v=1"></script>
@@ -208,6 +213,8 @@ tests/
 │   ├── coop/                  # src/client/js/coop/ の「Node.jsでテスト可」が ○ のファイルに1対1で対応
 │   │   ├── config.test.js
 │   │   ├── protocol.test.js
+│   │   ├── lobby.test.js
+│   │   ├── relay-connection.test.js  # 偽の WebSocket と手で進めるタイマーで ping・切断の判定を検査
 │   │   ├── index-html.test.js  # 例外: 対象ファイルなし。index.html の ?v= と読み込み漏れを検査
 │   │   ├── team-rules.test.js
 │   │   ├── targeting.test.js
@@ -233,6 +240,8 @@ tests/
 │       └── dev-server.test.js     # 開発サーバーの配信・キャッシュ禁止・src/client/ の外を返さないことを検査
 ├── integration/
 │   ├── relay.test.js          # createRelayServer で中継サーバーを起動し、クライアントで接続するシナリオ(relay.js はここで検証する)
+│   ├── lobby.test.js          # 本物の中継サーバーで HostSession / GuestSession を動かし、作成・参加・選択の競合・退出・期限切れを検査
+│   ├── gauntlet-lobby.test.js # gauntlet.js を vm で動かし、偽の LobbyView / セッションで部屋の作成・参加・ロビー・切断の状態遷移を検査
 │   └── gauntlet.test.js       # 本物の gauntlet.js を vm で動かし、複数プレイヤーの振る舞いと1人プレイの回帰を検査
 └── helpers/                   # テスト用の共通処理(MessageRouter 用の偽の接続 fake-connection.js、中継サーバーを起動して ws で接続する relay-client.js、テスト用プレイヤー生成 factories.js、gauntlet.js を vm で起動する gauntlet-vm.js など)
 ```

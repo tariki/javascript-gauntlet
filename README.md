@@ -44,6 +44,13 @@ Online co-op (in development) goes through a small WebSocket relay server in `sr
 
     npm run relay        # ws://localhost:8787/ws (npm run relay:slow adds ~150ms of round trip latency)
 
+With both `npm run dev` and `npm run relay` running, press **H** on the title screen to host a room
+(or **J** to join one with its 6 character room code), then share the invite URL (`?room=CODE`).
+In the lobby, pick a character with the arrow keys and ENTER. Starting the online game itself is still in development.
+When the page is opened from localhost, `?relay=ws://host:port/ws` points it at another relay server.
+The default relay URL (`src/client/js/coop/relay-url.js`) is `ws://localhost:8787/ws`, which only works for local development:
+change it before serving the game to other machines.
+
 Any changes to the following files (under `src/client/`) will be reflected immediately on refresh of the browser
 
   - js/gauntlet.js

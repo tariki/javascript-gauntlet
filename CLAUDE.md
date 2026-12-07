@@ -32,6 +32,8 @@ npm run dev
 npm run relay
 ```
 
+- オンラインの確認: 両方を起動し、タブを2つ開いて一方で H(部屋を作る)、もう一方で J か招待URL(`?room=CODE`)で参加する。localhost で開いたときだけ `?relay=ws://...` で接続先を変えられる(`src/client/js/coop/relay-url.js`)
+
 - `npm run dev`(`scripts/dev-server.js`)は `src/client/` を配信し、すべての応答に `Cache-Control: no-store` を付ける。`<script>` の `?v=` は `PROTOCOL_VERSION` を上げるまで変えないため、キャッシュする静的サーバー(`python3 -m http.server` など)では書き換えた JS が反映されないことがある
 
 - `src/client/js/game/` や `src/client/js/game/vendor/` を変更した場合、`js/game.js` / `js/vendor.js` の再生成が必要

@@ -10,9 +10,14 @@ describe('Coop.config', () => {
     assert.deepEqual(Object.assign({}, config.VIEWPORT), { TW: 24, TH: 24 });
   });
 
-  it('UI の通知は2秒分のフレーム数である', () => {
-    assert.deepEqual(Object.assign({}, config.UI), { NOTICE_FRAMES: 120 });
+  it('UI の通知は2秒分のフレーム数、COPIED! は2秒', () => {
+    assert.deepEqual(Object.assign({}, config.UI), { NOTICE_FRAMES: 120, COPIED_MS: 2000 });
     assert.ok(Object.isFrozen(config.UI));
+  });
+
+  it('通信の間隔は docs/architecture.md の死活確認のとおり', () => {
+    assert.deepEqual(Object.assign({}, config.NET), { PING_INTERVAL_MS: 10000, RECEIVE_TIMEOUT_MS: 30000, REQUEST_TIMEOUT_MS: 10000 });
+    assert.ok(Object.isFrozen(config.NET));
   });
 
   it('TEAM は機能設計書の値で、無敵時間は2秒分のフレーム数である', () => {

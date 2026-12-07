@@ -25,6 +25,10 @@
 
     <div id="notice" style="display:none;"></div>
 
+    <div id="online"><span id="online-host">PRESS <b>H</b> TO HOST AN ONLINE GAME</span><br><span id="online-join">PRESS <b>J</b> TO JOIN AN ONLINE GAME</span></div>
+
+    <div id="lobby"></div>
+
     <div id="scoreboard">
 
       <img id="logo" src="images/logo.jpg">
@@ -100,7 +104,10 @@
   <script src="js/vendor.js?v=1"></script>
   <script src="js/game.js?v=1"></script>
   <script src="js/coop/config.js?v=1"></script>
+  <script src="js/coop/relay-url.js?v=1"></script>
   <script src="js/coop/protocol.js?v=1"></script>
+  <script src="js/coop/lobby.js?v=1"></script>
+  <script src="js/coop/relay-connection.js?v=1"></script>
   <script src="js/coop/team-rules.js?v=1"></script>
   <script src="js/coop/targeting.js?v=1"></script>
   <script src="js/coop/collision.js?v=1"></script>
@@ -110,6 +117,9 @@
   <script src="js/coop/join.js?v=1"></script>
   <script src="js/coop/input-manager.js?v=1"></script>
   <script src="js/coop/scoreboard-state.js?v=1"></script>
+  <script src="js/coop/host-session.js?v=1"></script>
+  <script src="js/coop/guest-session.js?v=1"></script>
+  <script src="js/coop/lobby-view.js?v=1"></script>
   <script src="js/gauntlet.js?v=1"></script>
   <script>
     Game.run(Gauntlet);
