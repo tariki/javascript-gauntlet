@@ -3,6 +3,7 @@ const { describe, it, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const { startRelay, connect } = require('../helpers/relay-client.js');
 const { PROTOCOL_VERSION, ERROR, MSG } = require('../../src/client/js/coop/protocol.js');
+const { MessageRouter } = require('../../src/server/message-router.js');
 
 const running = [];
 const clients = [];
@@ -273,7 +274,10 @@ describe('中継サーバー(統合)', { timeout: 15000 }, () => {
     await assert.rejects(connect(r.url));
   });
 
-  it('負荷: 10部屋 × 4接続・20Hz で、中継遅延の p95 が 10ms 以内', async () => {
+  // 計測するのはサーバー内の処理時間(受信したメッセージを MessageRouter が宛先に送り終えるまで。docs/architecture.md の性能要件)。
+  // クライアントの送信から受信までを測ると、同じプロセスの40接続のイベントループや、並行して動く他のテストファイルの
+  // CPU 負荷による待ち時間が入り、基準を時々超える
+  it('負荷: 10部屋 × 4接続・20Hz で、中継遅延(サーバー内の処理)の p95 が 10ms 以内', async () => {
     const { url } = await start({ MAX_CONNECTIONS_PER_IP: 50, MAX_ROOMS_PER_IP: 10 });
     const rooms = [];
     for (let r = 0; r < 10; r++) {
@@ -282,29 +286,38 @@ describe('中継サーバー(統合)', { timeout: 15000 }, () => {
       for (let g = 0; g < 3; g++) guests.push((await joinRoom(url, code)).guest);
       rooms.push({ host, guests });
     }
-    const delays = [];
+    let received = 0;
     for (const { guests } of rooms) {
       for (const guest of guests) {
-        guest.ws.on('message', (data, isBinary) => {
-          if (isBinary && data[1] === MSG.SNAPSHOT) delays.push(performance.now() - data.readDoubleLE(2));
-        });
+        guest.ws.on('message', (data, isBinary) => { if (isBinary && data[1] === MSG.SNAPSHOT) received++; });
       }
     }
-    const snapshot = Buffer.alloc(2 + 8 + 1500);   // (スナップショットの典型的な大きさ)
-    snapshot[0] = 0xFF;
-    snapshot[1] = MSG.SNAPSHOT;
-    for (let tick = 0; tick < 40; tick++) {   // 2秒
-      for (const { host, guests } of rooms) {
-        snapshot.writeDoubleLE(performance.now(), 2);
-        host.ws.send(snapshot);
-        for (const guest of guests) guest.sendBinary([0, MSG.INPUT, tick & 0x3F, tick & 0xFF]);
+    const durations = [];
+    const onMessage = MessageRouter.prototype.onMessage;
+    MessageRouter.prototype.onMessage = function(conn, data, isBinary) {   // (中継は onMessage の中で同期的に送る)
+      const t = performance.now();
+      onMessage.call(this, conn, data, isBinary);
+      if (isBinary) durations.push(performance.now() - t);
+    };
+    try {
+      const snapshot = Buffer.alloc(2 + 1500);   // (スナップショットの典型的な大きさ)
+      snapshot[0] = 0xFF;
+      snapshot[1] = MSG.SNAPSHOT;
+      for (let tick = 0; tick < 40; tick++) {   // 2秒
+        for (const { host, guests } of rooms) {
+          host.ws.send(snapshot);
+          for (const guest of guests) guest.sendBinary([0, MSG.INPUT, tick & 0x3F, tick & 0xFF]);
+        }
+        await sleep(50);
       }
-      await sleep(50);
+      for (let n = 0; n < 40 && received < 10 * 3 * 40; n++) await sleep(50);
+    } finally {
+      MessageRouter.prototype.onMessage = onMessage;
     }
-    await sleep(100);
-    delays.sort((a, b) => a - b);
-    const p95 = delays[Math.floor(delays.length * 0.95)];
-    assert.equal(delays.length, 10 * 3 * 40);
+    assert.equal(received, 10 * 3 * 40, 'すべてのスナップショットが全ゲストに届く');
+    assert.equal(durations.length, 10 * 4 * 40, 'スナップショット400件 + INPUT 1200件');
+    durations.sort((a, b) => a - b);
+    const p95 = durations[Math.floor(durations.length * 0.95)];
     assert.ok(p95 <= 10, `p95 ${p95.toFixed(2)}ms`);
   });
 });
