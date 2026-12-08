@@ -101,6 +101,8 @@ async function lobby() {
   guest.holder.view.values = { code: host.game.online.code, name: 'ゆうこ' };
   pressKey(guest, 'RETURN');
   await until(() => guest.game.current === 'lobby');
+  // ゲストは lobby_state が届くまで選べない(届く前の Enter は無視される。負荷が高いと遅れて届く)
+  await until(() => guest.game.online.state && guest.game.online.state.members.length === 2);
   pressKey(host, 'RETURN');
   pressKey(guest, 'RIGHT', 'down');
   pressKey(guest, 'RETURN');
