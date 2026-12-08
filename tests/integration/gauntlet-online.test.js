@@ -261,3 +261,116 @@ describe('gauntlet.js(オンラインのゲーム同期)', { timeout: 20000 }, (
     assert.equal(guest.game.team.players.some((p) => p.joined), false);
   });
 });
+
+/** @returns {string[]} play した音声の id */
+const played = (env) => env.audioLog.filter((e) => e[0] === 'play').map((e) => e[1]);
+const activeFx = (game) => game.map.entities.filter((e) => e.fx && e.active);
+
+describe('gauntlet.js(オンラインの効果音と演出)', { timeout: 20000 }, () => {
+  it('ホストのモンスター撃破の効果音と FX がゲストにも届く(ホストがミュートでも)。FX は終わると消える', async () => {
+    const { host, guest } = await lobby();
+    await start(host, guest);
+    await run([host, guest], 12);
+    host.game.sounds.toggleMute(true);
+    host.audioLog.length = 0;
+    guest.audioLog.length = 0;
+    const monster = host.game.map.entities.find((e) => e.monster && e.active);
+    monster.hurt(1000, monster);   // (自分自身からの攻撃は種類を問わず当たる)
+    assert.ok(activeFx(host.game).length >= 1);
+    for (let n = 0; n < 40 && activeFx(guest.game).length === 0; n++) await run([host, guest], 3);
+    const fx = activeFx(guest.game);
+    assert.ok(fx.length >= 1, 'ゲストの Map に FX が足される');
+    assert.ok(fx.every((e) => e.type.cueFx === 1), 'MONSTER_DEATH(番号 1)');
+    assert.equal(played(guest).filter((id) => id.startsWith('monsterdeath')).length, 1, 'ゲストで1回鳴る');
+    assert.deepEqual(played(host), [], 'ホストはミュート');
+    await run([host, guest], 120);
+    assert.equal(activeFx(guest.game).length, 0, '終わった FX は消える');
+  });
+
+  it('ゲストの BGM はホストの Cue で切り替わり、二重に鳴らない(レベル開始・ゲームオーバー)', async () => {
+    const { host, guest } = await lobby();
+    await start(host, guest);
+    await run([host, guest], 6);
+    assert.deepEqual(played(guest).filter((id) => id === 'citrinitas'), ['citrinitas'], 'Dungeon Two の曲を1回だけ');
+    guest.audioLog.length = 0;
+    host.game.lose();
+    for (let n = 0; n < 40 && !played(guest).includes('gameover'); n++) await run([host, guest], 3);
+    assert.deepEqual(played(guest), ['gameover'], 'ゲームオーバーの音は1回だけ');
+    assert.ok(guest.audioLog.some((e) => e[0] === 'stop' && e[1] === 'citrinitas'), 'レベルの曲を止める');
+  });
+
+  it('ホストは出口の BGM の操作(フェード・最終レベルの停止)と勝利の音を Cue に記録する', async () => {
+    const { host, guest } = await lobby();
+    await start(host, guest);
+    const sounds = host.game.sounds;
+    const SOUND = host.sandbox.Coop.Protocol.SOUND;
+    const take = () => JSON.parse(JSON.stringify(host.game.net.cues.take()));
+    take();
+    sounds.nlevel = 9;   // Dungeon Two → Three は曲が変わる
+    sounds.onPlayerExiting(host.game.team.players[0]);
+    assert.deepEqual(take(), [{ kind: 'sound', sound: SOUND.indexOf('exitlevel') }, { kind: 'music', action: 'fade' }]);
+    sounds.nlevel = host.game.cfg.levels.length - 1;
+    sounds.onPlayerExiting(host.game.team.players[0]);
+    assert.deepEqual(take(), [{ kind: 'sound', sound: SOUND.indexOf('exitlevel') }, { kind: 'music', action: 'stop' },
+      { kind: 'sound', sound: SOUND.indexOf('victory') }]);
+    sounds.toggleMute(true);
+    sounds.toggleMusic();
+    assert.deepEqual(take(), [], 'ホストのミュートの切り替えでゲストの BGM は止めない');
+  });
+
+  it('ゲストのミュート中は鳴らさない。古い Cue・範囲外の番号は捨てる。被弾の声は重ねない', async () => {
+    const { host, guest } = await lobby();
+    await start(host, guest);
+    await run([host, guest], 6);
+    const g = guest.game;
+    const SOUND = guest.sandbox.Coop.Protocol.SOUND;
+    guest.audioLog.length = 0;
+    g.onGuestCue({ kind: 'sound', sound: SOUND.indexOf('opendoor') }, true);
+    g.onGuestCue({ kind: 'fx', fx: 1, x: 320, y: 320, delay: 0 }, true);
+    g.onGuestCue({ kind: 'sound', sound: 200 }, false);
+    g.onGuestCue({ kind: 'fx', fx: 9, x: 320, y: 320, delay: 0 }, false);
+    assert.deepEqual(played(guest), []);
+    assert.equal(activeFx(g).length, 0);
+    g.onGuestCue({ kind: 'fx', fx: 1, x: 320, y: 320, delay: 0 }, false);
+    assert.equal(activeFx(g).length, 1);
+
+    const pain = SOUND.indexOf('malepain1');
+    g.onGuestCue({ kind: 'sound', sound: pain }, false);
+    g.onGuestCue({ kind: 'sound', sound: pain }, false);
+    assert.deepEqual(played(guest), ['malepain1'], '鳴っている間は重ねない');
+    g.sounds.playing.malepain1.ended = true;
+    g.onGuestCue({ kind: 'sound', sound: pain }, false);
+    assert.deepEqual(played(guest), ['malepain1', 'malepain1']);
+
+    g.onGuestCue({ kind: 'music', action: 'fade' }, true);
+    assert.deepEqual(guest.audioLog.pop(), ['fade', 'citrinitas'], 'BGM は古くても従う');
+
+    g.sounds.toggleMute(true);
+    guest.audioLog.length = 0;
+    g.onGuestCue({ kind: 'sound', sound: SOUND.indexOf('opendoor') }, false);
+    assert.deepEqual(played(guest), [], 'ゲスト自身のミュート');
+  });
+
+  it('EXTRA LIFE! がゲストにも出て、2秒後に消える', async () => {
+    const { host, guest } = await lobby();
+    await start(host, guest);
+    const p = host.game.team.players[0];
+    p.score = 10001;
+    host.game.teamRules.onScoreChanged(p);
+    assert.equal(host.game.scoreboard.notice.text, 'EXTRA LIFE!');
+    for (let n = 0; n < 40 && guest.game.scoreboard.notice.text !== 'EXTRA LIFE!'; n++) await run([host, guest], 3);
+    assert.equal(guest.game.scoreboard.notice.text, 'EXTRA LIFE!');
+    await run([host, guest], 130);
+    assert.equal(guest.game.scoreboard.notice.text, null);
+  });
+
+  it('ゲーム中に部屋が閉じたら、ゲストの BGM を止める', async () => {
+    const { host, guest } = await lobby();
+    await start(host, guest);
+    await run([host, guest], 6);
+    guest.audioLog.length = 0;
+    host.game.online.session.close();
+    await until(() => guest.game.current === 'disconnected');
+    assert.ok(guest.audioLog.some((e) => e[0] === 'stop' && e[1] === 'citrinitas'));
+  });
+});

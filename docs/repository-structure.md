@@ -436,12 +436,14 @@ coverage/
 *.log
 .DS_Store
 .claude/settings.local.json
+.steering/*
+!.steering/.gitkeep
 ```
 
 - `.env` は使わない(中継サーバーの設定はホスティング先の環境変数と `createRelayServer(options)` で渡す)ため含めない
 - `.claude/settings.local.json` は個人ごとの Claude Code 設定のため除外する(共有する設定は `.claude/settings.json`)
 
-- `.steering/` は除外しない(履歴として保持)
+- `.steering/` は作業中の一時記録のためコミットしない(各自の手元に残す)。空のディレクトリを保つ `.steering/.gitkeep` だけをコミットする。2026-12-08 より前のステアリングファイルは Git の管理から外した(過去のコミットには残っている)
 - `src/client/js/game.js` / `src/client/js/vendor.js` は生成物だが、ビルド不要で動かす方針のため **コミットする**
 
 ### ESLint の対象
