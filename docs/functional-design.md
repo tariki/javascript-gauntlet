@@ -744,6 +744,7 @@ class Scoreboard {
 - 無敵中のプレイヤーは 0.1秒周期で点滅描画する
 - 観戦中・未参加のプレイヤーは描画しない(既存の dead 時スプライトも出さない)
 - ゲスト用に `render.snapshot(ctx, frame, viewport, view)` を追加する:背景(背景専用 Map)→ 動かないエンティティ(ゲスト側の一覧)→ 動くエンティティ(EntityView)→ プレイヤー(PlayerViewAdapter を既存の `render.player` に渡す)→ ゲスト側で再生中の FX の順に描く
+  - 実装: FX は `fx` Cue でゲストの背景専用 Map に `addFx` で足し(FX 以外のエンティティはない)、`drawGuest` で動くエンティティの後・プレイヤーの前に `render.entities` で描く。ゲストの `update` が `map.update` で進め、終わると既存の `FX_FINISHED` で外す
 
 ### Sounds(既存・変更)
 
@@ -756,6 +757,13 @@ class Scoreboard {
 - **BGM の Cue**: `playGameMusic`(`level`)、`sounds.game.fade(3000)`(`fade`)、`stopAllMusic`(`stop`)、`playMenuMusic`(`menu`)の各操作で、ミュート判定の前に `music` Cue を記録する
 - 最終レベルの勝利時に BGM を止める既存処理(`onPlayerExiting` の `this.sounds.game.stop()`、`gauntlet.js:1757`)は `stopAllMusic()` に置き換える(BGM の停止をすべて `stop` Cue に乗せ、ゲストの BGM も止める)
 - ゲストの Sounds は pub/sub を購読せず、Cue だけで再生する。ゲストのミュート設定はゲスト自身のもの
+- **段階4の実装**(`.steering/20261208-guest-effects/`):
+  - `play` は分けず、効果音用の `playSfx(s)` を足した(BGM は既存の `play` のまま)。音声オブジェクトには読み込み後に `cueSound`(`SOUND` の番号)を付ける。別名(`fire` / `nuke`)は同じオブジェクトなので同じ番号になる
+  - `music` Cue は `stopAllMusic` / `playGameMusic` の中ではなく、呼び出し元(`onStartLevel` の `level`、`onPlayerExiting` の `fade` / `stop`、`onGameOver` の `stop`)で `Sounds.music(action)` を呼んで記録する。ホストのミュートの切り替え(`toggleMusic`)でゲストの BGM が止まらないようにするため。`menu` は記録する場所がない(ロビーに戻った後の BGM は各自)
+  - ゲストでは pub/sub のハンドラを `hostOnly` で包んで何もしない(ゲスト自身の `START_LEVEL` やスコアボードの `HIGH_SCORE` で二重に鳴らさない)。`onGameOver` もゲストでは何もしない(ホストの `stop` と `gameover` の Cue が `state: lost` の後に届く)
+  - ゲストの `playCueSound` は、被弾の声(id に `pain` を含むもの)を、同じ id の前の音が鳴り終わるまで重ねない(ホストはプレイヤーごとに間引くが、ホストのミュート中は間引きが効かず毎回 Cue になるため)
+  - `stale` の `sound` / `fx` は捨てる。`music` と `extraLife` は古くても適用する。範囲外の番号は無視する
+  - オンラインのゲームを抜けたとき(`leaveGame`)は BGM を止める(部屋が閉じたときにレベルの曲が鳴り続けないように)
 
 ### HostSession(新規・フェーズ2)
 

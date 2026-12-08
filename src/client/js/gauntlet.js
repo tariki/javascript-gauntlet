@@ -204,6 +204,7 @@ Gauntlet = function() {
       { event: EVENT.FX_FINISHED,        action: function(fx)                { this.onFxFinished(fx);                      } },
       { event: EVENT.PLAYER_DEATH,       action: function(player)            { this.onPlayerDeath(player);                 } },
       { event: EVENT.SCORE_CHANGED,      action: function(player)            { this.teamRules.onScoreChanged(player);      } },
+      { event: EVENT.EXTRA_LIFE,         action: function()                  { if (this.mode === 'host') this.net.addCue({ kind: 'extraLife' }); } }, // (online host: the guests show EXTRA LIFE! too)
       { event: EVENT.GAME_OVER,          action: function()                  { this.lose();                                } }
     ],
 
@@ -309,6 +310,10 @@ Gauntlet = function() {
   function isDiagonal(dir)   { return (dir === DIR.UPLEFT) || (dir === DIR.UPRIGHT) || (dir === DIR.DOWNLEFT) || (dir === DIR.DOWNRIGHT); };
 
   function animate(frame, fpf, frames) { return Math.round(frame/fpf)%frames; }
+  function recordFx(x, y, type, delay) { // online host: an fx cue for the guests (no garbage when playing locally)
+    if ((game.mode === 'host') && (type.cueFx !== undefined))
+      game.net.addCue({ kind: 'fx', fx: type.cueFx, x: x, y: y, delay: delay || 0 });
+  }
 
   function overlapEntity(x, y, w, h, entity) {
     return Game.Math.overlap(x, y, w, h, entity.x + entity.cbox.x,
@@ -641,6 +646,8 @@ Gauntlet = function() {
 
     leaveGame: function() { // the game is over (or the online room was left): nobody plays, local mode again
       var n, fader, players = this.team.players;
+      if (this.mode !== 'local')
+        this.sounds.stopAllMusic(); // (left an online game - e.g. the room closed: the level music must not go on in the lobby or the message)
       if (this.mode === 'guest')
         this.scoreboard.refreshHighScore(this.loadHighScore(), this.loadHighWho()); // (the guest showed the host's high score)
       set_clear(this.pendingJoins);
@@ -884,10 +891,27 @@ Gauntlet = function() {
         this.play(map);
     },
 
-    onGuestCue: function(cue, stale) { // a cue from the host, when the guest's (delayed) picture reaches it. Sounds, music and fx come with stage 4 (stale: too old to play a sound/fx - used from stage 4)
+    onGuestCue: function(cue, stale) { // a cue from the host, when the guest's (delayed) picture reaches it (stale: too old to play a sound/fx - e.g. the tab came back to the front)
+      var fx;
       if (this.mode !== 'guest')
         return;
-      if (cue.kind === 'state') {
+      if (cue.kind === 'sound') {
+        if (!stale)
+          this.sounds.playCueSound(cue.sound);
+      }
+      else if (cue.kind === 'fx') {
+        fx = FX[Coop.Protocol.FX[cue.fx]];
+        if (!stale && fx && this.map && this.canUpdate)
+          this.map.addFx(cue.x, cue.y, fx, cue.delay); // (the guest's map is background only - its entities are these fx)
+      }
+      else if (cue.kind === 'music') {
+        if (cfg.levels[this.online.session.nlevel])
+          this.sounds.playCueMusic(cue.action, this.online.session.nlevel); // (even when stale - the music must follow the host)
+      }
+      else if (cue.kind === 'extraLife') {
+        this.scoreboard.onExtraLife();
+      }
+      else if (cue.kind === 'state') {
         if (cue.state === 'playing') {
           if (this.is('help'))
             this.resume();
@@ -967,7 +991,7 @@ Gauntlet = function() {
       var n, p, players;
       this.input.poll(); // every frame (gamepads must be polled, and gamepad START can start a game from the menu)
       if (this.mode === 'guest')
-        return this.online.session && this.online.session.sendInput(this.is('playing') ? this.input.localFlags() : 0); // the host simulates - the guest only sends its buttons (when they change)
+        return this.updateGuest(frame);
       if (!this.is('playing'))
         this.inputLive = false;
       if (this.canUpdate) {
@@ -985,6 +1009,15 @@ Gauntlet = function() {
         }
         this.map.update(      frame, null, this.map, this.viewport); // (entities no longer use the player argument - monsters choose their own target)
         this.viewport.update( frame, null, this.map, this.viewport); // (shared camera follows all the players - PRD F3)
+      }
+    },
+
+    updateGuest: function(frame) { // the host simulates - the guest sends its buttons (when they change) and runs its own fx and notices
+      if (this.online.session)
+        this.online.session.sendInput(this.is('playing') ? this.input.localFlags() : 0);
+      if (this.canUpdate && this.map) {
+        this.scoreboard.update(); // (EXTRA LIFE! goes away after 2 seconds)
+        this.map.update(frame, null, this.map, this.viewport); // the host's fx (the guest's map has no other entities)
       }
     },
 
@@ -1036,6 +1069,7 @@ Gauntlet = function() {
       this.render.map(ctx, frame, this.viewport, this.map);
       this.render.statics(ctx, view.tick, this.viewport, session.statics());
       this.render.snapshot(ctx, this.viewport, view);
+      this.render.entities(ctx, frame, this.viewport, this.map.entities); // the host's fx
       players = g.adapter.update(view);
       for(n = 0 ; n < players.length ; n++) {
         p = players[n];
@@ -1213,17 +1247,19 @@ Gauntlet = function() {
       var config = Coop.config;
       if ((config.FPS !== FPS) || (config.TILE !== TILE) || (config.VIEWPORT.TW !== VIEWPORT.TW) || (config.VIEWPORT.TH !== VIEWPORT.TH))
         console.error("Coop.config (FPS/TILE/VIEWPORT) does not match gauntlet.js constants");
-      this.checkCueTables();
+      this.setupCueTables();
     },
 
-    checkCueTables: function() { // the SOUND/FX numbers of the online cues must name real sounds/fx (docs/architecture.md)
+    setupCueTables: function() { // the SOUND/FX numbers of the online cues must name real sounds/fx (docs/architecture.md). Each FX type gets its number (cueFx - the sounds get theirs in Sounds)
       var n, ids = cfg.sounds.map(function(sound) { return sound.id; });
       for(n = 0 ; n < Coop.Protocol.SOUND.length ; n++) {
         if (ids.indexOf(Coop.Protocol.SOUND[n]) < 0)
           console.error("Coop.Protocol.SOUND: unknown sound " + Coop.Protocol.SOUND[n]);
       }
       for(n = 0 ; n < Coop.Protocol.FX.length ; n++) {
-        if (!FX[Coop.Protocol.FX[n]])
+        if (FX[Coop.Protocol.FX[n]])
+          FX[Coop.Protocol.FX[n]].cueFx = n;
+        else
           console.error("Coop.Protocol.FX: unknown fx " + Coop.Protocol.FX[n]);
       }
     },
@@ -1503,7 +1539,7 @@ Gauntlet = function() {
     addExit:      function(x, y, type)             { return DEBUG.NOEXITS      ? null : this.add(x, y, Exit,      null,               type);             },
     addWeapon:    function(x, y, type, dir, owner) { return DEBUG.NOWEAPONS    ? null : this.add(x, y, Weapon,    this.pool.weapons,  type, dir, owner); },
     addMonster:   function(x, y, type, generator)  { return DEBUG.NOMONSTERS   ? null : this.add(x, y, Monster,   this.pool.monsters, type, generator);  },
-    addFx:        function(x, y, type, delay)      { return DEBUG.NOFX         ? null : this.add(x, y, Fx,        this.pool.fx,       type, delay);      },
+    addFx:        function(x, y, type, delay)      { recordFx(x, y, type, delay); return DEBUG.NOFX ? null : this.add(x, y, Fx, this.pool.fx, type, delay); }, // (online host: the guests play the fx too)
 
     add: function(x, y, klass, pool) {
       var cfunc, entity, args = [].slice.call(arguments, 4);
@@ -2561,7 +2597,12 @@ Gauntlet = function() {
       this.sounds.game = this.sounds.thebeginning;
       this.sounds.fire = this.sounds.firewizard;     // re-use wizard firing sound for monster (demon) fire
       this.sounds.nuke = this.sounds.generatordeath; // TODO: find a big bang explosion
+      this.playing     = {};                         // online guest: the last pain sound of each id (not played on top of each other - see playCueSound)
       this.toggleMute(this.isMute());
+      for(var n = 0 ; n < Coop.Protocol.SOUND.length ; n++) { // the sound cue number of each sound effect (the aliases above share it - background music has none)
+        if (this.sounds[Coop.Protocol.SOUND[n]])
+          this.sounds[Coop.Protocol.SOUND[n]].cueSound = n;
+      }
 
       $('sound').on('click', this.onClickMute.bind(this)).show();
 
@@ -2570,44 +2611,99 @@ Gauntlet = function() {
       document.addEventListener('mousedown',  onUserGesture, false);
       document.addEventListener('touchstart', onUserGesture, false);
 
-      subscribe(EVENT.START_LEVEL,        this.onStartLevel.bind(this));
-      subscribe(EVENT.PLAYER_FIRE,        this.onPlayerFire.bind(this));
-      subscribe(EVENT.MONSTER_FIRE,       this.onMonsterFire.bind(this));
-      subscribe(EVENT.PLAYER_EXITING,     this.onPlayerExiting.bind(this));
-      subscribe(EVENT.PLAYER_HURT,        this.onPlayerHurt.bind(this));
-      subscribe(EVENT.PLAYER_NUKE,        this.onPlayerNuke.bind(this));
-      subscribe(EVENT.DOOR_OPEN,          this.onDoorOpen.bind(this));
-      subscribe(EVENT.TREASURE_COLLECTED, this.onTreasureCollected.bind(this));
-      subscribe(EVENT.MONSTER_DEATH,      this.onMonsterDeath.bind(this));
-      subscribe(EVENT.GENERATOR_DEATH,    this.onGeneratorDeath.bind(this));
-      subscribe(EVENT.HIGH_SCORE,         this.onHighScore.bind(this));
+      subscribe(EVENT.START_LEVEL,        this.hostOnly(this.onStartLevel.bind(this)));
+      subscribe(EVENT.PLAYER_FIRE,        this.hostOnly(this.onPlayerFire.bind(this)));
+      subscribe(EVENT.MONSTER_FIRE,       this.hostOnly(this.onMonsterFire.bind(this)));
+      subscribe(EVENT.PLAYER_EXITING,     this.hostOnly(this.onPlayerExiting.bind(this)));
+      subscribe(EVENT.PLAYER_HURT,        this.hostOnly(this.onPlayerHurt.bind(this)));
+      subscribe(EVENT.PLAYER_NUKE,        this.hostOnly(this.onPlayerNuke.bind(this)));
+      subscribe(EVENT.DOOR_OPEN,          this.hostOnly(this.onDoorOpen.bind(this)));
+      subscribe(EVENT.TREASURE_COLLECTED, this.hostOnly(this.onTreasureCollected.bind(this)));
+      subscribe(EVENT.MONSTER_DEATH,      this.hostOnly(this.onMonsterDeath.bind(this)));
+      subscribe(EVENT.GENERATOR_DEATH,    this.hostOnly(this.onGeneratorDeath.bind(this)));
+      subscribe(EVENT.HIGH_SCORE,         this.hostOnly(this.onHighScore.bind(this)));
     },
 
-    onStartLevel:        function(map)               { this.playGameMusic(this.sounds[DEBUG.MUSIC || map.level.music]); this.nlevel = map.nlevel;             },
-    onPlayerFire:        function(player)            { this.play(this.sounds["fire" + player.type.name]);                                                     },
-    onMonsterFire:       function(monster)           { this.play(this.sounds.fire);                                                                           },
-    onDoorOpen:          function(door)              { this.play(this.sounds.opendoor);                                                                       },
-    onTreasureCollected: function(treasure, player)  { this.play(this.sounds["collect" + treasure.type.sound]);                                               },
-    onMonsterDeath:      function(monster, by, nuke) { this.play(nuke ? this.sounds.generatordeath : this.sounds["monsterdeath" + Game.Math.randomInt(1,3)]); },
-    onGeneratorDeath:    function(generator, by)     { this.play(this.sounds.generatordeath);                                                                 },
-    onHighScore:         function(player)            { this.play(this.sounds.highscore);                                                                      },
-    onPlayerNuke:        function(player)            { this.play(this.sounds.nuke);                                                                           },
-    onGameOver:          function()                  { this.stopAllMusic(); this.play(this.sounds.gameover); }, // called by game.onlose (not on every PLAYER_DEATH, other players may still be playing)
+    hostOnly: function(handler) { // the online guest plays the host's sound/music cues instead (its own events - e.g. START_LEVEL, HIGH_SCORE from its scoreboard - would play them twice)
+      var self = this;
+      return function() {
+        if (game.mode !== 'guest')
+          return handler.apply(self, arguments);
+      };
+    },
+
+    onStartLevel:        function(map)               { this.music('level'); this.playGameMusic(this.levelMusic(map.nlevel)); this.nlevel = map.nlevel;         },
+    onPlayerFire:        function(player)            { this.playSfx(this.sounds["fire" + player.type.name]);                                                     },
+    onMonsterFire:       function(monster)           { this.playSfx(this.sounds.fire);                                                                           },
+    onDoorOpen:          function(door)              { this.playSfx(this.sounds.opendoor);                                                                       },
+    onTreasureCollected: function(treasure, player)  { this.playSfx(this.sounds["collect" + treasure.type.sound]);                                               },
+    onMonsterDeath:      function(monster, by, nuke) { this.playSfx(nuke ? this.sounds.generatordeath : this.sounds["monsterdeath" + Game.Math.randomInt(1,3)]); },
+    onGeneratorDeath:    function(generator, by)     { this.playSfx(this.sounds.generatordeath);                                                                 },
+    onHighScore:         function(player)            { this.playSfx(this.sounds.highscore);                                                                      },
+    onPlayerNuke:        function(player)            { this.playSfx(this.sounds.nuke);                                                                           },
+
+    onGameOver: function() { // called by game.onlose (not on every PLAYER_DEATH, other players may still be playing)
+      if (game.mode === 'guest')
+        return; // (the host's stop and gameover cues follow its lost cue)
+      this.music('stop');
+      this.stopAllMusic();
+      this.playSfx(this.sounds.gameover);
+    },
 
     onPlayerExiting: function(player, exit) {
-      this.play(this.sounds.exitlevel);
+      this.playSfx(this.sounds.exitlevel);
       if (this.nlevel === (cfg.levels.length-1)) {
-        this.sounds.game.stop();
-        this.play(this.sounds.victory);
+        this.music('stop');
+        this.stopAllMusic(); // (was sounds.game.stop() - the same while the game music plays)
+        this.playSfx(this.sounds.victory);
       }
       else if (cfg.levels[this.nlevel].music != cfg.levels[this.nlevel+1].music) {
+        this.music('fade');
         this.sounds.game.fade(3000);
       }
     },
 
     onPlayerHurt: function(player, damage) {
       if (!player.hurtSound || player.hurtSound.ended) // only play 1 at a time
-        player.hurtSound = this.play(this.sounds[player.type.sex + "pain" + Game.Math.randomInt(1,2)]);
+        player.hurtSound = this.playSfx(this.sounds[player.type.sex + "pain" + Game.Math.randomInt(1,2)]);
+    },
+
+    levelMusic: function(nlevel) { return this.sounds[DEBUG.MUSIC || cfg.levels[nlevel].music]; },
+
+    music: function(action) { // online host: the guests change their music too (not in stopAllMusic/playGameMusic - muting the host must not stop the guests' music)
+      if (game.mode === 'host') // (no garbage when playing locally)
+        game.net.addCue({ kind: 'music', action: action });
+    },
+
+    playSfx: function(s) { // a sound effect - online, the host records it for the guests before the mute check (a muted host still sends it)
+      if (game.mode === 'host') { // (no garbage when playing locally)
+        if (s.cueSound !== undefined)
+          game.net.addCue({ kind: 'sound', sound: s.cueSound });
+        else
+          console.warn("sound effect without a cue number");
+      }
+      return this.play(s);
+    },
+
+    playCueSound: function(n) { // online guest: the host's sound effect
+      var id = Coop.Protocol.SOUND[n], previous = this.playing[id];
+      if (!this.sounds[id]) // (an unknown number: no id)
+        return;
+      if (id.indexOf('pain') < 0)
+        return this.play(this.sounds[id]);
+      if (!previous || previous.ended) // like onPlayerHurt: only 1 at a time (the host does not hold them back while it is muted)
+        this.playing[id] = this.play(this.sounds[id]);
+    },
+
+    playCueMusic: function(action, nlevel) { // online guest: the host's music change (nlevel: the level the guest plays)
+      if (action === 'level')
+        this.playGameMusic(this.levelMusic(nlevel));
+      else if (action === 'fade')
+        this.sounds.game.fade(3000);
+      else if (action === 'stop')
+        this.stopAllMusic();
+      else if (action === 'menu')
+        this.playMenuMusic(); // (the host records no 'menu' cue yet - back in the lobby everybody has their own music)
     },
 
     onUserGesture: function() { // browsers block audio until the user interacts - so the menu music (played at startup) may not have started yet

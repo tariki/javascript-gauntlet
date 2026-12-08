@@ -119,7 +119,8 @@ function monsterPixel(name) { return PIXEL.MONSTER | (MONSTER_INDEX[name] << 4);
  *   search: URL のクエリ(例: '?players=4')、placements: レベルに置く物、nlevel: 開始するレベル番号、
  *   menu: 真ならメニューのまま返す(1 キーを押さない)、tw / th: レベルの大きさ(タイル。既定 30×30)、
  *   coop: Coop に足す・差し替えるもの(偽の LobbyView / HostSession / GuestSession / RELAY_URL など)
- * @returns {{ game: object, sandbox: object, input: object }}
+ * @returns {{ game: object, sandbox: object, input: object, audioLog: Array<[string, string]> }}
+ *   audioLog: 音声の操作の記録([操作, 音声の id]。操作は play / stop / fade)
  *   input: 偽のキーボード・マウス・ゲームパッドの操作(keyDown / keyUp / mouseDown / blur / hide / setGamepad / removeGamepad)
  */
 function startGame(options) {
@@ -131,6 +132,7 @@ function startGame(options) {
   const documentTarget = createEventTarget();
   const windowTarget = createEventTarget();
   const pads = [null, null, null, null];
+  const audioLog = [];   // 音声の操作 [操作, id](play / stop / fade)
   const sandbox = {
     console,
     setTimeout() {},   // ヘルプの自動再開(テストでは明示的に resume する)
@@ -167,7 +169,13 @@ function startGame(options) {
   Game.loadResources = (images, sounds, callback) => {
     const loaded = {};
     for (const sound of sounds) {
-      loaded[sound.id] = { play() { return {}; }, stop() {}, fade() {}, audio: { ended: true, paused: true } };
+      const id = sound.id;
+      loaded[id] = {
+        play() { audioLog.push(['play', id]); return { ended: false }; },   // (戻り値は再生中の音。ended を書き換えて「鳴り終わった」にできる)
+        stop() { audioLog.push(['stop', id]); },
+        fade() { audioLog.push(['fade', id]); },
+        audio: { ended: true, paused: true },
+      };
     }
     callback({ images: { backgrounds: {}, entities: {} }, sounds: loaded });
   };
@@ -191,7 +199,7 @@ function startGame(options) {
     setGamepad: (pad) => { pads[pad.index] = pad; },
     removeGamepad: (index) => { pads[index] = null; },
   };
-  return { game, sandbox, input };
+  return { game, sandbox, input, audioLog };
 }
 
 /**

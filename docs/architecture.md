@@ -130,7 +130,7 @@
 ```javascript
 // game.net が持つメソッド(3つの実装で共通)
 {
-  addCue(cue),                       // Sounds.playSfx / playMusic、Map.addFx などから呼ぶ
+  addCue(cue),                       // Sounds.playSfx と BGM の操作(Sounds.music)、Map.addFx、EXTRA_LIFE などから呼ぶ
   onLevelLoaded(map, proceed),       // onload の画像読込後に呼ぶ。待ち合わせが済んだら proceed() で play へ進む
   afterDraw(frame),                  // draw の後に毎回呼ぶ(スナップショットの送信判定)
 }
@@ -159,10 +159,11 @@
 | `onquit` / ESC(L403-409) | ローカルは既存の `confirm()`、ホストは画面内の確認 → `leave`(部屋を閉じる)(段階4。段階3ではオンライン中の ESC を無視する) | 画面内の確認 → `leave`(`leave_room` を送る)(同上) |
 | `onenterhelp` / ヘルプのキー | 4秒で自動再開。ホストは `help` Cue を記録し、再開(`onresume`)で `state: playing` | 自動再開せず、ヘルプのキーでも再開しない(ホストの `state: playing` で再開) |
 | `onJoinRequest` | ローカルは途中参加 | オンライン中(ホスト・ゲストとも)はローカルの途中参加を受け付けない |
-| `update`(L435-441) | シミュレーションを進める | 入力の送信だけを行う |
+| `update`(L435-441) | シミュレーションを進める | 入力の送信と、ホストの Cue で足した FX・通知(EXTRA LIFE!)を進めるだけ(`updateGuest`) |
 | `draw`(L443-451) | 既存の描画 + スナップショット送信 | `render.snapshot`(背景専用 Map + 補間済みスナップショット) |
 | `Viewport.size`(L1576-1582) | ズームで `game.runner.setSize` | スナップショットの `viewport.w` から同じ計算で `setSize` |
-| `Sounds`(L1720-1810 付近) | pub/sub で再生し、効果音は `playSfx`、BGM は `playMusic` で Cue を記録(機能設計書の「Sounds」)(段階4) | pub/sub を購読せず、Cue で再生(段階4。段階3のゲストは `START_LEVEL` でレベルの BGM だけを自分で鳴らし、効果音・FX は出ない) |
+| `Sounds`(L1720-1810 付近) | pub/sub で再生し、効果音は `playSfx` で `sound` Cue、BGM の操作は呼び出し元で `music` Cue を記録(機能設計書の「Sounds」) | pub/sub のハンドラと `onGameOver` は何もしない(`hostOnly`)。`sound` / `music` Cue で再生(`playCueSound` / `playCueMusic`) |
+| `Map.addFx` | ホストなら先頭で `fx` Cue を記録 | `fx` Cue で背景専用 Map に FX を足し、`render.entities` で描く |
 | `Scoreboard` | `Player` を表示 | `PlayerViewAdapter`(`src/client/js/coop/player-view-adapter.js`)を表示。無敵中の点滅は描画 tick から計算する |
 | `Render` | `Render.entities` が `entity.rendered` を記録。`Map.add` がプールから再利用するたびに `gen` を1増やす | `Render.statics`(静的エンティティの表。宝のアニメーションは tick から)と `Render.snapshot`(動くエンティティ)。カメラはスナップショットの `viewport` に合わせる(`followSnapshot`) |
 | `saveHighScore` | 保存する | 保存しない |
@@ -368,10 +369,10 @@ module.exports = [
 | 0x03 help | ヘルプ表示の開始(ゲストは `playing` → `help`) | u8 レベル番号(ヘルプ文はゲストも `cfg.levels` から引ける) |
 | 0x04 state | 状態遷移 | u8(0 予約(loading。送らない)/ 1 playing / 2 予約(help。ヘルプの開始は `help` Cue だけで伝える)/ 3 lost / 4 won)。loading は JSON の `level_load` で伝える。ヘルプの終了は `state: playing` |
 | 0x05 notice | 通知 | u8 種類(0 left / 1 joined)+ u8 slot(名前はゲストが `lobby_state` から作るスロット → 名前の表で引く。退出者の名前は通知を出し終えるまで残す) |
-| 0x06 music | BGM の制御 | u8(0 level:nlevel の曲を再生 / 1 fade:3秒でフェードアウト / 2 stop:すべての BGM を止める / 3 menu)。最終レベルの勝利時に BGM を止める既存処理(`this.sounds.game.stop()`、`gauntlet.js:1757`)は `stopAllMusic()` に置き換え、`stop` を記録する |
+| 0x06 music | BGM の制御 | u8(0 level:nlevel の曲を再生 / 1 fade:3秒でフェードアウト / 2 stop:すべての BGM を止める / 3 menu)。ホストは `Sounds.music(action)` で、BGM を操作する呼び出し元(`onStartLevel` の level、`onPlayerExiting` の fade / stop、`onGameOver` の stop)で記録する(`stopAllMusic` の中では記録しない。ホストのミュートの切り替えでゲストの BGM を止めないため)。最終レベルの勝利時の既存の `this.sounds.game.stop()` は `stopAllMusic()` に置き換えた。menu は現状記録しない |
 | 0x07 fx | 演出 | u8 FX 番号(`protocol.js` の固定の番号表 `FX`)+ u16 x + u16 y + u8 遅延フレーム(ゲストが自分で再生する) |
 
-- Cue はホストの `Sounds.playSfx` / `Sounds.playMusic` と `Map.addFx` で、ミュート判定・`DEBUG.NOFX` の判定より **前** に記録する(`DEBUG.NOFX` は既存の `addFx`(`gauntlet.js:830`)が参照するが、`DEBUG` に定義がなく常に偽。記録は `addFx` の先頭で行う)
+- Cue はホストの `Sounds.playSfx` / BGM の操作(`Sounds.music`)と `Map.addFx` で、ミュート判定・`DEBUG.NOFX` の判定より **前** に記録する(`DEBUG.NOFX` は既存の `addFx`(`gauntlet.js:830`)が参照するが、`DEBUG` に定義がなく常に偽。記録は `addFx` の先頭で行う)
 - `sound` は同じスナップショット内で同じ番号を1件にまとめる。送信を見送ったとき、`sound` / `fx` は捨て、それ以外の Cue と動かないエンティティの変化は次回へ繰り越す
 - Cue が255件を超える場合は、`sound` の統合 → `fx` の破棄 → `sound` の破棄の順に減らす。それ以外の Cue は次回へ繰り越す(機能設計書の Snapshot の制約)
 

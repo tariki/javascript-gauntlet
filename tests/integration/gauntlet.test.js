@@ -413,6 +413,22 @@ describe('gauntlet.js(1人プレイの回帰)', () => {
     assert.equal(p1.y, y);
   });
 
+  it('モンスターを倒すと効果音と FX が出る(ローカルでは Cue を記録しない)', () => {
+    const { game, audioLog } = startGame({ placements: [[START_TILE.tx, START_TILE.ty + 5, monsterPixel('GHOST')]] });
+    const monster = game.map.entities.find((e) => e.monster && e.active);
+    audioLog.length = 0;
+    const cues = [];
+    game.net = Object.assign({}, game.net, { addCue: (cue) => cues.push(cue) });   // (NullNet は凍結されているため複製して差し替える)
+    monster.hurt(1000, monster);
+    assert.equal(audioLog.filter((e) => e[0] === 'play' && e[1].startsWith('monsterdeath')).length, 1);
+    assert.ok(game.map.entities.some((e) => e.fx && e.active));
+    const p = game.team.players[0];
+    p.score = 10001;
+    game.teamRules.onScoreChanged(p);
+    assert.equal(game.scoreboard.notice.text, 'EXTRA LIFE!');
+    assert.deepEqual(cues, [], 'ローカルでは Cue を作らない(効果音・FX・EXTRA LIFE!)');
+  });
+
   it('1人目だけが参加する', () => {
     const { game } = startGame();
     assert.deepEqual(map(game.team.players, (p) => p.joined), [true, false, false, false]);
