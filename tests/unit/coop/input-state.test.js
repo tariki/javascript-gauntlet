@@ -143,3 +143,25 @@ describe('Coop.InputState', () => {
     });
   });
 });
+
+describe('Coop.InputState(INPUT のビット)', () => {
+  const Protocol = require('../../../src/client/js/coop/protocol.js');
+
+  it('toFlags は Protocol.INPUT_BIT と同じビットにする', () => {
+    const input = InputState.createInput();
+    assert.equal(InputState.toFlags(input), 0);
+    for (const [name, bit] of [['up', 'UP'], ['down', 'DOWN'], ['left', 'LEFT'], ['right', 'RIGHT'], ['fire', 'FIRE'], ['nuke', 'NUKE']]) {
+      const one = InputState.createInput();
+      one[name] = true;
+      assert.equal(InputState.toFlags(one), Protocol.INPUT_BIT[bit], name);
+    }
+  });
+
+  it('fromFlags は toFlags の逆', () => {
+    for (const flags of [0, 1, 0x15, 0x2A, 0x3F]) {
+      assert.equal(InputState.toFlags(InputState.fromFlags(flags, InputState.createInput())), flags);
+    }
+    const out = InputState.fromFlags(Protocol.INPUT_BIT.LEFT | Protocol.INPUT_BIT.FIRE, InputState.createInput());
+    assert.deepEqual(out, { up: false, down: false, left: true, right: false, fire: true, nuke: false });
+  });
+});

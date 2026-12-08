@@ -113,6 +113,17 @@ describe('Coop.Lobby', () => {
       assert.equal(Lobby.view(all, 0, 0).canStart, true);
     });
 
+    it('ゲーム中は GAME IN PROGRESS で開始できない', () => {
+      const started = Object.assign({}, state, { started: true, members: state.members.slice(0, 2) });
+      for (const index of [0, 1]) {
+        assert.equal(Lobby.view(started, index, 0).status, 'GAME IN PROGRESS');
+        assert.equal(Lobby.view(started, index, 0).canStart, false);
+      }
+      const room = new LobbyRoom('host');
+      room.started = true;
+      assert.equal(room.toState().started, true);
+    });
+
     it('ゲストには WAITING FOR HOST', () => {
       const v = Lobby.view(state, 1, 0);
       assert.equal(v.isHost, false);

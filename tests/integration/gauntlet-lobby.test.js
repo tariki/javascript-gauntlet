@@ -45,6 +45,7 @@ function fakeSessions() {
       this.calls.push(['selectCharacter', slot]);
       return this.room.select(0, slot);
     }
+    startGame(nlevel) { this.calls.push(['startGame', nlevel]); return null; }   // (開始後は tests/integration/gauntlet-online.test.js)
     close() { this.calls.push(['close']); }
     leave() { this.calls.push(['leave']); }
   }
@@ -93,7 +94,7 @@ describe('gauntlet.js(オンラインのロビー)', () => {
     assert.equal(lobby.view.status, 'WAITING FOR PLAYERS');
   });
 
-  it('ホストは ← → と Enter でキャラクターを選び、全員が選んだら S を受け付ける。ESC で部屋を閉じる', async () => {
+  it('ホストは ← → と Enter でキャラクターを選び、S で開始を頼む。ESC で部屋を閉じる', async () => {
     const env = setup();
     const { game, sessions } = env;
     pressKey(env, 'H');
@@ -104,16 +105,14 @@ describe('gauntlet.js(オンラインのロビー)', () => {
     const view = env.view();
 
     pressKey(env, 'S');
-    assert.equal(view.last('flash'), undefined, '選ぶ前は START できない');
+    assert.deepEqual(session.calls.pop(), ['startGame', 9], 'S で保存済みのレベルから開始を頼む(全員が選んだかはセッションが判定する)');
+    assert.equal(game.current, 'lobby', '開始できなければロビーのまま');
     pressKey(env, 'LEFT', 'down');
     assert.equal(game.online.cursor, 3);
     pressKey(env, 'RETURN');
     assert.deepEqual(session.calls.pop(), ['selectCharacter', 3]);
     session.options.onLobbyState(session.state());
     assert.equal(view.last('lobby')[1].view.rows[3].isMine, true);
-
-    pressKey(env, 'S');
-    assert.deepEqual(view.last('flash'), ['flash', Lobby.MESSAGE.START_PENDING]);
 
     session.room.addMember(1, 'g');
     session.room.select(1, 1);

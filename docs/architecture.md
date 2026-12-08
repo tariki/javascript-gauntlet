@@ -140,9 +140,9 @@
 |---|---|---|
 | `NullNet`(`src/client/js/coop/net.js`) | ローカル | `addCue` / `afterDraw` は何もしない。`onLevelLoaded` は即座に `proceed()` |
 | `HostNet`(`HostSession` が提供) | ホスト | `addCue` は CueBuffer に積む。`onLevelLoaded` は `level_load` を送り、接続中のゲスト全員の `level_ready`(または15秒)を待って `proceed()`。`afterDraw` は `sendSnapshotIfDue` |
-| `GuestNet`(`GuestSession` が提供) | ゲスト | `addCue` は何もしない(ゲストはシミュレーションしない)。`onLevelLoaded` は `level_ready` を返す。`afterDraw` は何もしない |
+| (ゲスト) | ゲスト | `NullNet` のまま(ゲストはシミュレーションせず、`onLevelLoaded` / `afterDraw` を通らない)。`level_ready` の返信・入力の送信・補間は `gauntlet.js` が `GuestSession` を直接呼ぶ(段階3で `GuestNet` は不要と判断した) |
 
-- **組み立て**: `Game.run(Gauntlet)`(`src/client/js/game/game.js:3-8`)は `DOMContentLoaded` のリスナーを登録するだけで、`game` はその後に作られる。そのため既定値は `gauntlet.js` の `game` オブジェクトのリテラルに `net: Coop.NullNet` として持たせる(`js/coop/net.js` は `gauntlet.js` より前に読み込まれるため参照できる)。`LobbyView` はゲームの起動後(`onready` 以降)に生成する。部屋の作成・参加が成功したとき(`host` / `joined` の遷移)に `LobbyView` が `HostSession` / `GuestSession` を生成し、`game.net` をその実装に差し替える。部屋を出たとき(`leave` / `cancel` / `dismiss`)に `NullNet` に戻す
+- **組み立て**(段階3の実装): `game.run` で `game.mode = 'local'`、`game.net = Coop.NullNet` にする。ホストが START したとき(`startOnline`)に `mode = 'host'`、`net = HostSession#net(...)` にし、ゲストは `game_start` を受けたとき(`onGuestGameStart`)に `mode = 'guest'` にする。ゲームの後(`backtolobby`)・部屋を出たとき・切断で `leaveGame` が `local` / `NullNet` に戻す
 - **CueBuffer**(`src/client/js/coop/cue-buffer.js`): Cue の蓄積・同一 `sound` の統合・255件の上限処理・繰り越しを行う純粋モジュール。ホストでは SnapshotBuilder が読み出し、テストでは単体で検証する
 
 ### ゲストモードの差し替え点
@@ -151,17 +151,20 @@
 
 | 箇所(gauntlet.js) | ローカル / ホスト | ゲスト |
 |---|---|---|
-| `onload`(L370-381) | 画像を読み、`new Map(nlevel)` の後に `game.net.onLevelLoaded(map, proceed)`。ホストは接続中のゲスト全員(0〜3人。0人なら待たない)の `level_ready` を待つ(機能設計書 UC6) | `level_load` を受けて画像を読み、`new Map(nlevel, { backgroundOnly: true })`(セルと `start` だけ作り、エンティティを生成しない。`Viewport.onStartLevel` が `map.start` を使うため)。読み終えたら `level_ready` を返す |
+| `onload`(L370-381) | 画像を読み、`new Map(nlevel)` の後に `game.net.onLevelLoaded(map, proceed)`。ホストは接続中のゲスト全員(0〜3人。0人なら待たない)の `level_ready` を待つ(機能設計書 UC6) | `level_load` を受けて画像を読み、`new Map(nlevel, true)`(背景だけ: セルと `start` だけ作り、エンティティを生成しない。`Viewport.onStartLevel` が `map.start` を使うため)。読み終えたら `level_ready` を返す。読み込み中に別のレベルの `level_load` が来たら、古い画像の読み込み完了は無視する |
 | `onplay`(L383-390) | `START_LEVEL` を発行 | ホストの `state` Cue(playing)で同じ経路を通る。Player の配置は行わない。`loading` への遷移は `level_load` の受信で行う(ホストは loading 中にスナップショットを送らない) |
-| `saveLevel`(`onplay` L385、`onwin` L392) | 到達レベルを保存 | 保存しない(ゲストの到達レベルを上書きしない) |
+| `saveLevel`(`onplay` L385、`onwin` / `onlose` で Dungeon One に戻す) | 到達レベルを保存 | 保存しない(ゲストの到達レベルを上書きしない) |
 | `winlosefade`(L395-401) | 演出後、ローカルは `finish`、ホストは `backtolobby` | 演出後に `backtolobby` |
 | `onfinish`(L412-415)と `leave` / `backtolobby` の後始末 | ハイスコアの保存、全員の `leave()` | ハイスコアは保存しない。`PlayerViewAdapter` と補間バッファを捨てる |
-| `onquit` / ESC(L403-409) | ローカルは既存の `confirm()`、ホストは画面内の確認 → `leave`(部屋を閉じる) | 画面内の確認 → `leave`(`leave_room` を送る) |
+| `onquit` / ESC(L403-409) | ローカルは既存の `confirm()`、ホストは画面内の確認 → `leave`(部屋を閉じる)(段階4。段階3ではオンライン中の ESC を無視する) | 画面内の確認 → `leave`(`leave_room` を送る)(同上) |
+| `onenterhelp` / ヘルプのキー | 4秒で自動再開。ホストは `help` Cue を記録し、再開(`onresume`)で `state: playing` | 自動再開せず、ヘルプのキーでも再開しない(ホストの `state: playing` で再開) |
+| `onJoinRequest` | ローカルは途中参加 | オンライン中(ホスト・ゲストとも)はローカルの途中参加を受け付けない |
 | `update`(L435-441) | シミュレーションを進める | 入力の送信だけを行う |
 | `draw`(L443-451) | 既存の描画 + スナップショット送信 | `render.snapshot`(背景専用 Map + 補間済みスナップショット) |
 | `Viewport.size`(L1576-1582) | ズームで `game.runner.setSize` | スナップショットの `viewport.w` から同じ計算で `setSize` |
-| `Sounds`(L1720-1810 付近) | pub/sub で再生し、効果音は `playSfx`、BGM は `playMusic` で Cue を記録(機能設計書の「Sounds」) | pub/sub を購読せず、Cue で再生 |
-| `Scoreboard` | `Player` を表示 | `PlayerViewAdapter` を表示 |
+| `Sounds`(L1720-1810 付近) | pub/sub で再生し、効果音は `playSfx`、BGM は `playMusic` で Cue を記録(機能設計書の「Sounds」)(段階4) | pub/sub を購読せず、Cue で再生(段階4。段階3のゲストは `START_LEVEL` でレベルの BGM だけを自分で鳴らし、効果音・FX は出ない) |
+| `Scoreboard` | `Player` を表示 | `PlayerViewAdapter`(`src/client/js/coop/player-view-adapter.js`)を表示。無敵中の点滅は描画 tick から計算する |
+| `Render` | `Render.entities` が `entity.rendered` を記録。`Map.add` がプールから再利用するたびに `gen` を1増やす | `Render.statics`(静的エンティティの表。宝のアニメーションは tick から)と `Render.snapshot`(動くエンティティ)。カメラはスナップショットの `viewport` に合わせる(`followSnapshot`) |
 | `saveHighScore` | 保存する | 保存しない |
 | `cfg.state.error`(state-machine) | 既存(例外) | 例外を投げずログ出力(順序の乱れた Cue でゲームループを止めない) |
 
@@ -576,6 +579,7 @@ module.exports = [
 - **方法**: テスト内で中継サーバーを空きポートで起動し、`ws` クライアント2〜4本で接続する
 - **対象**: 部屋作成 → 参加 → JSON/バイナリ中継 → ゲスト退出 → ホストの `leave_room` / 切断による部屋破棄と全ゲストへの `room_closed`、満員・存在しない部屋・部屋数上限・バージョン違い・Origin 不許可・サイズ/レート超過・ゲストの宛先の強制・ゲストからの SNAPSHOT の拒否・部屋に入らない接続の切断・ping の応答なしでの切断・`MAX_ROOMS_PER_IP` と接続数上限(HTTP 503)・`TRUSTED_PROXY_HOPS` による接続元 IP の決定・`ROOM_IDLE_MINUTES` による自動終了(テストでは短い値を渡す)
 - **ロビー**: `HostSession` / `GuestSession` に Node.js の `ws`(Origin を付けたもの)を注入し、本物の中継サーバーで部屋の作成・参加・キャラクター選択の競合・退出・期限切れ・接続断を確かめる(`tests/integration/lobby.test.js`)
+- **ゲーム同期**: 同じく本物の中継サーバーで、`game_start` → `level_load` → `level_ready` の待ち合わせ(時間切れ・待ち合わせ中の退出)、SNAPSHOT の中継と補間、INPUT、送信の見送り、ゲーム中の退出、ロビーへの復帰を確かめる(`tests/integration/game-sync.test.js`)
 - **負荷**: 10部屋 × 4接続で中継遅延を測る(性能要件)。テストはすべて 127.0.0.1 から接続するため、`createRelayServer(options)` で `MAX_CONNECTIONS_PER_IP` と `MAX_ROOMS_PER_IP` を緩めて起動する
 
 ### E2Eテスト
@@ -588,6 +592,7 @@ module.exports = [
 - DOM・Canvas・グローバルに強く依存しており、ユニットテストは書かない
 - 振る舞いの回帰は統合テスト `tests/integration/gauntlet.test.js` で検出する。本物の `gauntlet.js` を Node.js の `vm` で読み込み、DOM・Canvas・音はスタブ、レベルは合成したピクセルで動かす(`tests/helpers/gauntlet-vm.js`)。ブラウザを使わないため CI でも動く
 - オンラインの画面の状態遷移(`joining` / `lobby` / `disconnected`)は、vm に偽の `LobbyView` とセッションを渡して確かめる(`tests/integration/gauntlet-lobby.test.js`。`startGame({ coop })` で `Coop.*` を差し替え、`pressKey` で `cfg.keys` を実行する)
+- オンラインのゲームは、ホストとゲストの `gauntlet.js` を2つの vm で動かし、本物の中継サーバーと `HostSession` / `GuestSession` でつないで確かめる(`tests/integration/gauntlet-online.test.js`。偽物は `LobbyView` だけ。ゲストの補間の時計は手で進める)
 - 見た目・音・操作感は統合テストでは確かめられないため、変更時は手動でも「1人プレイが既存どおり動くこと」(PRD F1)を回帰確認する
 - 複雑なロジック(出口の二重処理の判定、衝突の除外条件など)は `src/client/js/coop/` に純粋関数として切り出してテスト可能にする、を原則とする
 - ESC キーの処理(`onbeforequit` の `confirm()`、`gauntlet.js:403-406`)は、オンライン時は画面内の確認表示に差し替える

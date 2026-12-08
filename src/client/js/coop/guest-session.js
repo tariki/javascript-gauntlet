@@ -1,23 +1,43 @@
 /**
  * Coop.GuestSession: ゲストの中継サーバーとの通信(docs/functional-design.md の GuestSession・UC4)。
- * 現在はロビーの部分: 部屋への参加、キャラクター選択の送信、lobby_state / select_result の受信。
- * 入力の送信・スナップショットの受信は段階3(F6)で追加する。
+ * ロビー: 部屋への参加、キャラクター選択の送信、lobby_state / select_result の受信。
+ * ゲーム: game_start / level_load の受信、level_ready・INPUT の送信、SNAPSHOT の受信(動かないエンティティの表と補間)(PRD F6)。
  * 依存(RelayConnection・Lobby・WebSocket)は注入できる。Node.js では本物の中継サーバーで統合テストする。
  */
 (function(root, factory) {
   'use strict';
   if (typeof module !== 'undefined' && module.exports)
-    module.exports = factory(require('./protocol.js'), require('./lobby.js'), require('./relay-connection.js'));
+    module.exports = factory(require('./protocol.js'), require('./lobby.js'), require('./relay-connection.js'),
+      require('./interpolator.js'));
   else
-    (root.Coop = root.Coop || {}).GuestSession = factory(root.Coop.Protocol, root.Coop.Lobby, root.Coop.RelayConnection);
-})(this, function(Protocol, Lobby, RelayConnection) {
+    (root.Coop = root.Coop || {}).GuestSession = factory(root.Coop.Protocol, root.Coop.Lobby, root.Coop.RelayConnection,
+      root.Coop.Interpolator);
+})(this, function(Protocol, Lobby, RelayConnection, Interpolator) {
   'use strict';
+
+  const MAX_STATIC_ID = 0xFFFF;
+  const MAX_LEVEL = 0xFF;
+
+  function isByte(v) { return Number.isInteger(v) && v >= 0 && v <= 0xFF; }
+  function isCoord(v) { return Number.isFinite(v) && v >= -0x8000 && v <= 0xFFFF; }
+  function isLevel(v) { return Number.isInteger(v) && v >= 0 && v <= MAX_LEVEL; }
+
+  /** @returns {boolean} level_load の statics の1件の形が正しい */
+  function isStatic(item) {
+    if (!item || typeof item !== 'object' || !Number.isInteger(item.id) || item.id < 0 || item.id > MAX_STATIC_ID) return false;
+    if (![item.sx, item.sy, item.w, item.h].every(isByte) || !isCoord(item.x) || !isCoord(item.y)) return false;
+    if (item.anim === undefined) return true;
+    return !!item.anim && Number.isInteger(item.anim.frames) && item.anim.frames >= 1 && item.anim.frames <= 64 &&
+      typeof item.anim.fpf === 'number' && item.anim.fpf > 0;
+  }
 
   class GuestSession {
     /**
      * @param {{ url: string, WebSocket?: Function, connection?: object,
      *           onLobbyState?: Function, onSelectResult?: Function, onClosed?: Function }} options
      *   onLobbyState(state) / onSelectResult({ ok, reason }) / onClosed(reason): 'host_left' | 'idle' | 'connection_lost'
+     *   onGameStart(nlevel, highScore) / onLevelLoad(nlevel) / onCue(cue, stale): 描画時刻に達した Cue
+     *   now(): 補間の時計(ミリ秒。既定 performance.now)
      */
     constructor(options) {
       this.options = options;
@@ -26,6 +46,14 @@
       this.index = null;
       this.lobbyState = null;
       this.closed = false;
+      this.now = options.now || (() => (typeof performance !== 'undefined' ? performance.now() : Date.now()));
+      this.nlevel = null;          // level_load を受けたレベル(このレベルのスナップショットだけを使う)
+      this.staticTable = [];       // id → { sx, sy, x, y, w, h, anim? }(扉・宝・生成器・出口)
+      this.interpolator = new Interpolator({ onCue: (cue, stale) => { if (this.options.onCue) this.options.onCue(cue, stale); } });
+      this.inputFlags = null;      // 最後に送った INPUT
+      this.inputSeq = 0;
+      this.inGame = false;         // game_start を受けてから、ゲームの後の lobby_state まで
+      this.inputFrame = new Uint8Array(1 + Protocol.INPUT_LENGTH);
     }
 
     /**
@@ -50,6 +78,7 @@
       this.index = joined.index;
       this.conn.on('room_closed', (m) => this.finish(m.reason === 'host_left' || m.reason === 'idle' ? m.reason : 'connection_lost'));
       this.conn.onClose((reason) => this.finish(reason));
+      this.conn.onBinary((from, bytes) => this.onBinary(from, bytes));
       return { code: this.code, index: this.index };
     }
 
@@ -66,15 +95,95 @@
       this.conn.close();
     }
 
+    /** レベルの読み込みが終わったことをホストに知らせる */
+    sendLevelReady(nlevel) {
+      this.conn.send({ type: 'relay', data: { type: 'level_ready', nlevel } });
+    }
+
+    /**
+     * 自分の操作を送る(前回と同じなら送らない。force なら同じでも送る)。
+     * @param {number} flags - Protocol.INPUT_BIT のビット
+     */
+    sendInput(flags, force) {
+      if (flags === this.inputFlags && !force) return;
+      this.inputFlags = flags;
+      this.inputSeq = (this.inputSeq + 1) & 0xFF;
+      this.inputFrame[0] = Protocol.PEER.HOST;
+      this.inputFrame.set(Protocol.encodeInput(flags, this.inputSeq), 1);
+      this.conn.sendBinary(this.inputFrame);
+    }
+
+    /**
+     * @param {object} out - Interpolator.createView() の戻り値
+     * @returns {boolean} 描くものがある(今のレベルのスナップショットが届いている)
+     */
+    interpolatedView(out) {
+      return this.interpolator.sample(this.now(), out);
+    }
+
+    /** @returns {Array<object|undefined>} 動かないエンティティの表(id → 見た目。消えたものは undefined) */
+    statics() {
+      return this.staticTable;
+    }
+
+    onBinary(from, bytes) {
+      if (from !== Protocol.PEER.HOST || this.nlevel === null) return;
+      // 違うレベルのものは読み込む前に捨てる(リングバッファの要素を壊さない。ヘッダの nlevel はペイロードの5バイト目)
+      if (bytes.length < 1 + Protocol.SNAPSHOT.HEADER || bytes[1 + 5] !== this.nlevel) return;
+      const snapshot = this.interpolator.writable();
+      if (!Protocol.readSnapshot(bytes, 1, snapshot) || snapshot.nlevel !== this.nlevel) return;
+      for (let n = 0; n < snapshot.staticCount; n++) {
+        const s = snapshot.statics[n];
+        if (s.removed) {
+          this.staticTable[s.id] = undefined;
+        } else {
+          const item = this.staticTable[s.id] || (this.staticTable[s.id] = { anim: undefined });
+          item.sx = s.sx; item.sy = s.sy; item.x = s.x; item.y = s.y; item.w = s.w; item.h = s.h;
+        }
+      }
+      this.interpolator.commit(this.now());
+    }
+
+    onGameStart(data) {
+      if (!isLevel(data.nlevel)) return;
+      this.nlevel = null;
+      this.inputFlags = null;
+      this.inGame = true;
+      if (this.options.onGameStart) this.options.onGameStart(data.nlevel, Number(data.highScore) || 0);
+    }
+
+    onLevelLoad(data) {
+      if (!this.inGame) return;   // (game_start の後だけ。ゲーム中に入ったゲストはロビーで待つ)
+      if (!isLevel(data.nlevel) || !Array.isArray(data.statics) || data.statics.length > MAX_STATIC_ID + 1) return;
+      if (!data.statics.every(isStatic)) return;
+      this.interpolator.flush();
+      this.interpolator.reset();
+      this.staticTable = [];
+      for (const s of data.statics) {
+        this.staticTable[s.id] = { sx: s.sx, sy: s.sy, x: s.x, y: s.y, w: s.w, h: s.h,
+          anim: s.anim ? { frames: s.anim.frames, fpf: s.anim.fpf } : undefined };
+      }
+      this.nlevel = data.nlevel;
+      if (this.options.onLevelLoad) this.options.onLevelLoad(data.nlevel);
+    }
+
     onRelay(message) {
       const data = message.data;
       if (message.from !== Protocol.PEER.HOST || !data || typeof data !== 'object') return;   // ホスト以外からのものは捨てる
       if (data.type === 'lobby_state') {
         if (!Lobby.isLobbyState(data)) return;
         this.lobbyState = { started: data.started, members: data.members, highScore: Number(data.highScore) || 0 };
+        if (!data.started) {   // ゲームの後: 次の game_start まで level_load・スナップショットを使わない
+          this.inGame = false;
+          this.nlevel = null;
+        }
         if (this.options.onLobbyState) this.options.onLobbyState(this.lobbyState);
       } else if (data.type === 'select_result') {
         if (this.options.onSelectResult) this.options.onSelectResult({ ok: data.ok === true, reason: data.reason });
+      } else if (data.type === 'game_start') {
+        this.onGameStart(data);
+      } else if (data.type === 'level_load') {
+        this.onLevelLoad(data);
       }
     }
 

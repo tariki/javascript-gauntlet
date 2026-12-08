@@ -33,6 +33,9 @@
       PING_INTERVAL_MS: 10000,           // クライアントの ping の間隔(docs/architecture.md の死活確認)
       RECEIVE_TIMEOUT_MS: 30000,         // 最後の受信からこの時間たったら「接続が切れました」
       REQUEST_TIMEOUT_MS: 10000,         // 接続・部屋の作成/参加の応答を待つ時間
+      LEVEL_READY_TIMEOUT_MS: 15000,     // ホストがゲストのレベルの読み込み(level_ready)を待つ上限(UC6)
+      SNAPSHOT_INTERVAL_FRAMES: 3,       // スナップショットの送信間隔(20Hz)
+      SLOW_SNAPSHOT_INTERVAL_FRAMES: 6,  // 勝敗の演出中(lost / won)の送信間隔(10Hz)
     }),
     MAX_PLAYERS: 4,
   });

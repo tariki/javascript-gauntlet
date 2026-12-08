@@ -1,0 +1,261 @@
+'use strict';
+// 本物の gauntlet.js をホストとゲストの2つ vm で動かし、本物の中継サーバーと HostSession / GuestSession でつなぐ(PRD F6)。
+// 画面(LobbyView)だけ偽物にする。ゲストの補間の時計は手で進める。
+const { describe, it, afterEach } = require('node:test');
+const assert = require('node:assert/strict');
+const WebSocket = require('ws');
+const { startGame, pressKey, treasurePixel, monsterPixel, START_TILE, TILE } = require('../helpers/gauntlet-vm.js');
+const { startRelay } = require('../helpers/relay-client.js');
+const HostSession = require('../../src/client/js/coop/host-session.js');
+const GuestSession = require('../../src/client/js/coop/guest-session.js');
+
+class BrowserLikeWebSocket extends WebSocket {
+  constructor(url) { super(url, { origin: 'http://localhost:8000' }); }
+}
+
+const running = [];
+const games = [];
+
+afterEach(async () => {
+  for (const env of games.splice(0)) {
+    if (env.game.online.session) env.game.online.session.conn.close();
+  }
+  await Promise.all(running.splice(0).map((relay) => relay.close()));
+});
+
+/** 呼ばれたものを記録する偽の LobbyView(インスタンスごとに別のクラス) */
+function fakeViewClass(holder) {
+  return class FakeView {
+    constructor(container, callbacks) {
+      holder.view = this;
+      this.callbacks = callbacks;
+      this.calls = [];
+      this.values = { code: '', name: '' };
+    }
+    showForm() {}
+    formValues() { return this.values; }
+    setFormState(busy, error) { this.calls.push(['formState', busy, error]); }
+    showLobby(model) { this.calls.push(['lobby', JSON.parse(JSON.stringify(model))]); }
+    flash(text) { this.calls.push(['flash', text]); }
+    copy() { return Promise.resolve(); }
+    showMessage(text) { this.calls.push(['message', text]); }
+    clear() {}
+    last(kind) { return this.calls.filter((c) => c[0] === kind).pop(); }
+  };
+}
+
+const placements = [
+  [START_TILE.tx + 4, START_TILE.ty, treasurePixel('GOLD')],
+  [START_TILE.tx, START_TILE.ty + 5, monsterPixel('GHOST')],
+];
+
+function online(url) {
+  const holder = { clock: { ms: 0 } };
+  const inject = (Base) => class extends Base {
+    constructor(options) {
+      super(Object.assign({}, options, { WebSocket: BrowserLikeWebSocket, now: () => holder.clock.ms }));
+    }
+  };
+  const env = startGame({ menu: true, placements, coop: {
+    LobbyView: fakeViewClass(holder), HostSession: inject(HostSession), GuestSession: inject(GuestSession), RELAY_URL: url,
+  } });
+  games.push(env);
+  return Object.assign(env, { holder, frame: 0 });
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function until(fn, ms) {
+  const end = Date.now() + (ms || 3000);
+  while (!fn()) {
+    if (Date.now() > end) throw new Error('timeout');
+    await sleep(5);
+  }
+}
+
+const ctx = { drawImage() {}, fillRect() {}, clearRect() {} };
+
+/** ホストとゲストの update / draw を frames フレーム進める(3フレームごとに通信を待つ) */
+async function run(envs, frames) {
+  for (let n = 0; n < frames; n++) {
+    for (const env of envs) {
+      env.frame++;
+      env.holder.clock.ms += 1000 / 60;
+      env.game.update(env.frame);
+      env.game.draw(ctx, env.frame);
+    }
+    if (n % 3 === 2) await sleep(2);
+  }
+}
+
+/** 部屋を作り、ゲストが参加し、ホスト = Warrior(0)・ゲスト = Valkyrie(1) を選んだロビー */
+async function lobby() {
+  const { url, relay } = await startRelay();
+  running.push(relay);
+  const host = online(url);
+  const guest = online(url);
+  pressKey(host, 'H');
+  host.holder.view.values = { code: '', name: 'けんた' };
+  pressKey(host, 'RETURN');
+  await until(() => host.game.current === 'lobby');
+  pressKey(guest, 'J');
+  guest.holder.view.values = { code: host.game.online.code, name: 'ゆうこ' };
+  pressKey(guest, 'RETURN');
+  await until(() => guest.game.current === 'lobby');
+  pressKey(host, 'RETURN');
+  pressKey(guest, 'RIGHT', 'down');
+  pressKey(guest, 'RETURN');
+  await until(() => host.game.online.session.canStart() && guest.game.online.state && guest.game.online.state.members.every((m) => m.slot !== null));
+  return { host, guest };
+}
+
+/** ロビーで S → 両方が playing になるまで */
+async function start(host, guest) {
+  pressKey(host, 'S');
+  assert.equal(host.game.mode, 'host');
+  assert.equal(host.game.current, 'loading', 'ゲストの読み込みを待つ');
+  await until(() => guest.game.current === 'loading' || guest.game.current === 'playing');
+  assert.equal(guest.game.mode, 'guest');
+  await until(() => host.game.current === 'playing' || host.game.current === 'help');
+  if (host.game.current === 'help') host.game.resume();   // (ゲームオーバー後の Dungeon One は最初にヘルプが出る。setTimeout はスタブ)
+  for (let n = 0; n < 60 && guest.game.current !== 'playing'; n++) await run([host, guest], 3);
+  assert.equal(guest.game.current, 'playing');
+}
+
+describe('gauntlet.js(オンラインのゲーム同期)', { timeout: 20000 }, () => {
+  it('開始 → 待ち合わせ → ゲストにホストの画面が届き、ゲストの操作でホストのプレイヤーが動く → ゲームオーバー → ロビー → 再開始', async () => {
+    const { host, guest } = await lobby();
+    await start(host, guest);
+    const hp = host.game.team.players;
+    assert.deepEqual([...hp].map((p) => p.joined), [true, true, false, false]);
+    assert.equal(hp[0].controller, host.game.input.keyboard.P1);
+    assert.equal(hp[1].controller.kind, 'remote');
+    assert.equal(guest.game.map.entities.length, 0, 'ゲストの Map は背景だけ');
+
+    await run([host, guest], 30);
+    const gp = guest.game.guest.adapter.players;
+    assert.deepEqual([...gp].map((p) => p.joined), [true, true, false, false]);
+    assert.equal(gp[1].x, hp[1].x);
+    assert.equal(gp[1].y, hp[1].y);
+    const gold = guest.game.online.session.statics().filter(Boolean);
+    assert.ok(gold.some((s) => s.x === (START_TILE.tx + 4) * TILE && s.y === START_TILE.ty * TILE), '宝が届く');
+    const view = guest.game.guest.view;
+    assert.ok(view.entityCount >= 1, 'モンスターが届く');
+    assert.equal(view.lives, host.game.team.lives);
+
+    // ゲストの → でホストの Valkyrie が右へ動く
+    const before = hp[1].x;
+    guest.input.keyDown('ArrowRight');
+    await run([host, guest], 30);
+    assert.ok(hp[1].x > before, `${hp[1].x} > ${before}`);
+    guest.input.keyUp('ArrowRight');
+    await run([host, guest], 15);
+    const stopped = hp[1].x;
+    await run([host, guest], 15);
+    assert.equal(hp[1].x, stopped, '離すと止まる');
+    assert.equal(hp[0].x === null, false);
+
+    // ゲームオーバー → ゲストにも伝わる → 演出の後に全員ロビーへ
+    host.game.lose();
+    assert.equal(host.game.current, 'lost');
+    for (let n = 0; n < 40 && guest.game.current !== 'lost'; n++) await run([host, guest], 3);
+    assert.equal(guest.game.current, 'lost');
+    assert.equal(host.game.storage['gauntlet.nlevel'], 8, '次のゲームは Dungeon One から');
+    assert.equal(guest.game.storage['gauntlet.nlevel'], 9, 'ゲストの到達レベルは変えない');
+    host.game.endGame();   // (Animator はスタブなので、フェードの終わりを直接呼ぶ)
+    assert.equal(host.game.current, 'lobby');
+    assert.equal(host.game.mode, 'local');
+    await until(() => guest.game.online.state && guest.game.online.state.started === false);
+    assert.equal(guest.game.current, 'lost', 'ゲストは自分のフェードが終わるまで待つ');
+    guest.game.endGame();
+    assert.equal(guest.game.current, 'lobby');
+    assert.equal(guest.game.mode, 'local');
+    assert.equal(guest.holder.view.last('lobby')[1].view.status, 'WAITING FOR HOST');
+
+    // 同じ部屋・同じ選択で再び開始できる(Dungeon One から)
+    await start(host, guest);
+    assert.equal(host.game.map.nlevel, 8);
+    assert.deepEqual([...host.game.team.players].map((p) => p.joined), [true, true, false, false]);
+  });
+
+  it('ゲーム中にゲストが退出すると、ホストのゲームは続き、そのスロットが空く', async () => {
+    const { host, guest } = await lobby();
+    await start(host, guest);
+    await run([host, guest], 6);
+    const lives = host.game.team.lives;
+    guest.game.online.session.leave();
+    await until(() => !host.game.team.players[1].joined);
+    assert.equal(host.game.current, 'playing');
+    assert.equal(host.game.team.lives, lives, 'チーム残機は変わらない');
+    assert.equal(host.game.online.state.members.length, 1);
+    assert.equal(host.game.online.state.started, true);
+    await run([host], 6);
+  });
+
+  it('最終レベルのクリアもゲストに伝わる。到達レベル・ハイスコアを保存するのはホストだけ', async () => {
+    const { host, guest } = await lobby();
+    await start(host, guest);
+    host.game.team.players[1].score = 999999;
+    host.game.win();
+    for (let n = 0; n < 40 && guest.game.current !== 'won'; n++) await run([host, guest], 3);
+    assert.equal(guest.game.current, 'won');
+    assert.equal(host.game.storage['gauntlet.nlevel'], 8);
+    assert.equal(guest.game.storage['gauntlet.nlevel'], 9, 'ゲストの到達レベルは変えない');
+    host.game.endGame();
+    assert.equal(host.game.storage['gauntlet.score'], 999999);
+    guest.game.endGame();
+    assert.equal(guest.game.storage['gauntlet.score'], undefined, 'ゲストはハイスコアを保存しない');
+  });
+
+  it('ゲストのフェード中にホストが次のゲームを始めても取りこぼさない。ゲストのハイスコア欄はホストの値', async () => {
+    const { host, guest } = await lobby();
+    host.game.storage['gauntlet.score'] = 55555;
+    await start(host, guest);
+    assert.equal(guest.game.scoreboard.high.score, 55555, 'game_start のハイスコアを表示する');
+    host.game.lose();
+    for (let n = 0; n < 40 && guest.game.current !== 'lost'; n++) await run([host, guest], 3);
+    host.game.endGame();
+    await until(() => guest.game.online.state && guest.game.online.state.started === false);
+    assert.equal(guest.game.current, 'lost', 'ゲストはまだフェード中');
+    await start(host, guest);   // (ゲストは lost のまま game_start を受ける)
+    assert.equal(guest.game.mode, 'guest');
+    assert.equal(guest.game.scoreboard.high.score, 55555);
+  });
+
+  it('フェード中に部屋が閉じても、メニューを経由せずに切断の表示になる(フェードの完了処理は動かない)', async () => {
+    const { host, guest } = await lobby();
+    await start(host, guest);
+    const animators = [];
+    guest.sandbox.Animator = function(options) {   // stop で onComplete を呼ぶ(本物の animator.js と同じ)
+      const a = { options, addSubject() { return a; }, play() {}, stop() { options.onComplete(); } };
+      animators.push(a);
+      return a;
+    };
+    guest.sandbox.Animator.tx = {};
+    const visited = [];
+    guest.game.onmenu = () => visited.push('menu');
+    host.game.lose();
+    for (let n = 0; n < 40 && guest.game.current !== 'lost'; n++) await run([host, guest], 3);
+    assert.equal(animators.length, 1);
+    host.game.online.session.close();
+    await until(() => guest.game.current === 'disconnected');
+    assert.deepEqual(visited, []);
+    assert.equal(guest.game.fader, null);
+    assert.equal(guest.game.scoreboard.high.score, 10000, 'ゲストのハイスコア欄は自分の値に戻す');
+  });
+
+  it('ゲスト: ゲーム中に部屋が閉じたら理由を表示し、ローカルに戻る。オンライン中は ESC とローカルの途中参加を受け付けない', async () => {
+    const { host, guest } = await lobby();
+    await start(host, guest);
+    assert.equal(pressKey(host, 'ESC'), true);
+    assert.equal(host.game.current, 'playing', 'オンライン中の ESC は無視する');
+    host.input.keyDown('KeyF');   // (キーボード P2 の参加)
+    await run([host], 2);
+    assert.equal(host.game.team.players.filter((p) => p.joined).length, 2, 'ローカルの途中参加は受け付けない');
+
+    host.game.online.session.close();
+    await until(() => guest.game.current === 'disconnected');
+    assert.equal(guest.game.mode, 'local');
+    assert.deepEqual(guest.holder.view.last('message'), ['message', 'ホストが退出しました']);
+    assert.equal(guest.game.team.players.some((p) => p.joined), false);
+  });
+});

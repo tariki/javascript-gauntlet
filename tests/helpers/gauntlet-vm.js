@@ -19,6 +19,7 @@ const SCRIPTS = [
   'game/vendor/state-machine.js',
   'coop/config.js', 'coop/protocol.js', 'coop/lobby.js', 'coop/team-rules.js', 'coop/targeting.js', 'coop/collision.js', 'coop/camera.js', 'coop/spawn.js',
   'coop/input-state.js', 'coop/join.js', 'coop/input-manager.js', 'coop/scoreboard-state.js',
+  'coop/net.js', 'coop/cue-buffer.js', 'coop/snapshot-builder.js', 'coop/interpolator.js', 'coop/player-view-adapter.js',
   'gauntlet.js',
 ];
 

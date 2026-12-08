@@ -70,9 +70,9 @@ javascript-gauntlet/
 |---|---|---|---|
 | `config.js` | 設定 | ○ | 定数(チーム残機・無敵時間・送信間隔など。`FPS` / `TILE` / `VIEWPORT` の複製を含む) |
 | `relay-url.js` | 設定 | ×(テストしない) | 中継サーバーの接続先URL(本番配信時はこのファイルだけを書き換える。`src/server/` からは読み込まない)。`?relay=` による上書き(localhost のときだけ)のため `location` に依存する。ブラウザ専用としてテストせず、カバレッジの集計からも除く |
-| `protocol.js` | Protocol | ○ | `PROTOCOL_VERSION`、メッセージ種別、エラーコード(`ERROR`)、サウンド番号表(`SOUND`)と FX 番号表(`FX`)、INPUT/SNAPSHOT のエンコード/デコード、部屋コード形式、表示名の正規化。現在は中継に必要な部分(`PEER` / `MSG` / `INPUT_LENGTH` / `ERROR` / `ERROR_TEXT` / `ROOM_CODE` / `normalizeRoomCode` / `normalizeName` / `defaultName`)まで実装済みで、エンコード/デコードと番号表は F6 で追加する |
+| `protocol.js` | Protocol | ○ | `PROTOCOL_VERSION`、メッセージ種別、エラーコード(`ERROR`)、サウンド番号表(`SOUND`)と FX 番号表(`FX`)、INPUT/SNAPSHOT のエンコード/デコード、部屋コード形式、表示名の正規化。INPUT は `encodeInput` / `decodeInput`、SNAPSHOT は `writeHeader` / `writePlayer` / `writeEntity` / `writeStatic` / `writeCue` と `readSnapshot`(使い回しの読み込み先 `createSnapshot()` に読む) |
 | `lobby.js` | ロジック | ○ | `Coop.Lobby`: ロビーの判定(`LobbyRoom`: メンバー・キャラクター選択の重複判定・開始条件・`lobby_state` の生成)、ゲストが受け取る `lobby_state` の検査、ロビー画面の表示用データ(`view`)、招待URL・`?room=`・部屋コードの形式の文言、クライアント側の文言(`MESSAGE`)
-| `relay-connection.js` | ネットワーク | ○ | `Coop.RelayConnection`: 中継サーバーとの WebSocket 接続(JSON の送受信、要求と応答の対応付け、10秒ごとの ping、30秒受信がなければ切断扱い)。WebSocket のコンストラクタとタイマーを注入してテストする |
+| `relay-connection.js` | ネットワーク | ○ | `Coop.RelayConnection`: 中継サーバーとの WebSocket 接続(JSON とバイナリの送受信、要求と応答の対応付け、10秒ごとの ping、30秒受信がなければ切断扱い)。WebSocket のコンストラクタとタイマーを注入してテストする |
 | `team-rules.js` | ロジック | ○ | `TeamRules`: チーム残機・復活・観戦・ゲームオーバー・出口ルール |
 | `targeting.js` | ロジック | ○ | 最も近い操作可能プレイヤーの選択 |
 | `collision.js` | ロジック | ○ | `Map.occupied` でプレイヤーとの判定を飛ばす条件(`skipPlayer`。武器のすり抜け・重なり済みの相手・マップ外)、射撃で宝が壊れるかの判定(`destroysTreasure`) |
@@ -81,15 +81,15 @@ javascript-gauntlet/
 | `input-state.js` | ロジック | ○ | キー状態 → `PlayerInput` の合成、ビットフラグ変換、ポーションの「離した」検出、ゲームパッドの不感帯処理、再接続したゲームパッドの割り当ての探索 |
 | `join.js` | ロジック | ○ | ローカルの途中参加の判定(`decide`: 受け付ける・保留・拒否)、空きスロット、出現の基準位置(`joinOrigin`) |
 | `cue-buffer.js` | ネットワーク | ○ | `CueBuffer`: Cue の蓄積、同じ `sound` の統合、255件の上限処理、繰り越し |
-| `net.js` | ネットワーク | ○ | ポート `game.net` の既定実装 `NullNet`(ローカル用。何もしない)。`HostNet` / `GuestNet` は各セッションが提供する |
+| `net.js` | ネットワーク | ○ | ポート `game.net` の既定実装 `NullNet`(ローカルとゲスト用。何もしない)。`HostNet` は `HostSession` が提供する |
 | `snapshot-builder.js` | ネットワーク | ○ | プレイヤー・エンティティ・ビューポートを、事前確保したバッファへ直接書き込む(エンティティ上限と優先順位、Cue の繰り越しと重複排除を含む) |
 | `interpolator.js` | ネットワーク | ○ | スナップショットのリングバッファと線形補間(`tick` を時間軸に、`gen` と移動量の閾値で補間を打ち切る) |
 | `scoreboard-state.js` | プレゼンテーション | ○ | スコアボードの枠の状態(`slotState`: 未参加・参加中・観戦中と、画面の種類 menu / local / online から決める)、状態ごとのクラスと文言(`VIEW`)、一定フレームだけ表示する通知(`Notice`)。DOM への反映は `gauntlet.js` の `Scoreboard` |
 | `player-view-adapter.js` | プレゼンテーション | ○ | ゲスト用。`PlayerView` を既存の `Scoreboard` / `Render.player` が読める形に包む。スロットごとの作業用キャンバスは、コンストラクタで受け取った生成関数で作る(`gauntlet.js` は `Game.createCanvas` を渡す。`document` に直接依存しない) |
 | `perf.js` | 計測 | ○ | `Coop.Perf`: `?perf=1` のときだけ使う集計(1秒ごとの描画回数・`update` 回数、rAF ごとの処理時間の p95、スナップショットの生成時間、入力反映の遅延)。値は `gauntlet.js` の `game.onstats` とセッションから受け取る |
-| `input-manager.js` | 入力 | × | `InputManager`: キーボード2スキーム・Gamepad API・リモート入力の管理 |
-| `host-session.js` | ネットワーク | × | `HostSession`: 部屋作成、ロビーの判定(`LobbyRoom`)と `lobby_state` の配信、スナップショット送信(F6)。ロビーの部分は WebSocket を注入し、本物の中継サーバーで統合テストする(`tests/integration/lobby.test.js`。カバレッジの集計からは除く) |
-| `guest-session.js` | ネットワーク | × | `GuestSession`: 部屋参加、キャラクター選択の送信、`lobby_state` の受信、入力送信・スナップショット受信(F6)。テストは `host-session.js` と同じ |
+| `input-manager.js` | 入力 | × | `InputManager`: キーボード2スキーム・Gamepad API・リモート入力(ホストが受けたゲストの INPUT)の管理と、ゲストが送る自分の入力(`localFlags`)。リモート入力の部分は偽のイベントで単体テストする(`tests/unit/coop/input-manager.test.js`。カバレッジの集計からは除く) |
+| `host-session.js` | ネットワーク | × | `HostSession`: 部屋作成、ロビーの判定(`LobbyRoom`)と `lobby_state` の配信、ゲームの開始・レベルの待ち合わせ・スナップショット送信(`HostNet`)・INPUT の受信・ゲーム中の退出。WebSocket を注入し、本物の中継サーバーで統合テストする(`tests/integration/lobby.test.js` / `game-sync.test.js`。カバレッジの集計からは除く) |
+| `guest-session.js` | ネットワーク | × | `GuestSession`: 部屋参加、キャラクター選択の送信、`lobby_state` の受信、`game_start` / `level_load` の受信、`level_ready`・入力の送信、スナップショットの受信(静的エンティティの表と `Interpolator`)。テストは `host-session.js` と同じ |
 | `lobby-view.js` | プレゼンテーション | × | 部屋の作成・参加の入力画面、ロビー画面、切断の表示の DOM 操作(表示用データは `Coop.Lobby.view`。キー操作は `gauntlet.js` の `cfg.keys`) |
 
 **公開名**(ファイル名は kebab-case、公開名は下表。命名の一般規則は「命名規則」節):
@@ -122,36 +122,36 @@ javascript-gauntlet/
 
 **読み込み順序**(`src/client/index.html`):
 ```html
-<script src="js/vendor.js?v=1"></script>
-<script src="js/game.js?v=1"></script>
-<script src="js/coop/config.js?v=1"></script>
-<script src="js/coop/relay-url.js?v=1"></script>
-<script src="js/coop/protocol.js?v=1"></script>
-<script src="js/coop/lobby.js?v=1"></script>
-<script src="js/coop/relay-connection.js?v=1"></script>
-<script src="js/coop/team-rules.js?v=1"></script>
-<script src="js/coop/targeting.js?v=1"></script>
-<script src="js/coop/collision.js?v=1"></script>
-<script src="js/coop/camera.js?v=1"></script>
-<script src="js/coop/spawn.js?v=1"></script>
-<script src="js/coop/input-state.js?v=1"></script>
-<script src="js/coop/join.js?v=1"></script>
-<script src="js/coop/cue-buffer.js?v=1"></script>
-<script src="js/coop/net.js?v=1"></script>
-<script src="js/coop/snapshot-builder.js?v=1"></script>
-<script src="js/coop/interpolator.js?v=1"></script>
-<script src="js/coop/player-view-adapter.js?v=1"></script>
-<script src="js/coop/perf.js?v=1"></script>
-<script src="js/coop/input-manager.js?v=1"></script>
-<script src="js/coop/scoreboard-state.js?v=1"></script>
-<script src="js/coop/host-session.js?v=1"></script>
-<script src="js/coop/guest-session.js?v=1"></script>
-<script src="js/coop/lobby-view.js?v=1"></script>
-<script src="js/gauntlet.js?v=1"></script>
+<script src="js/vendor.js?v=2"></script>
+<script src="js/game.js?v=2"></script>
+<script src="js/coop/config.js?v=2"></script>
+<script src="js/coop/relay-url.js?v=2"></script>
+<script src="js/coop/protocol.js?v=2"></script>
+<script src="js/coop/lobby.js?v=2"></script>
+<script src="js/coop/relay-connection.js?v=2"></script>
+<script src="js/coop/team-rules.js?v=2"></script>
+<script src="js/coop/targeting.js?v=2"></script>
+<script src="js/coop/collision.js?v=2"></script>
+<script src="js/coop/camera.js?v=2"></script>
+<script src="js/coop/spawn.js?v=2"></script>
+<script src="js/coop/input-state.js?v=2"></script>
+<script src="js/coop/join.js?v=2"></script>
+<script src="js/coop/cue-buffer.js?v=2"></script>
+<script src="js/coop/net.js?v=2"></script>
+<script src="js/coop/snapshot-builder.js?v=2"></script>
+<script src="js/coop/interpolator.js?v=2"></script>
+<script src="js/coop/player-view-adapter.js?v=2"></script>
+<script src="js/coop/perf.js?v=2"></script>
+<script src="js/coop/input-manager.js?v=2"></script>
+<script src="js/coop/scoreboard-state.js?v=2"></script>
+<script src="js/coop/host-session.js?v=2"></script>
+<script src="js/coop/guest-session.js?v=2"></script>
+<script src="js/coop/lobby-view.js?v=2"></script>
+<script src="js/gauntlet.js?v=2"></script>
 <script>Game.run(Gauntlet);</script>   <!-- 既存のインラインスクリプト(src がないため ?v= は付けない) -->
 ```
 - 依存される側を先に読み込む。新しいファイルを追加したら、この順序と本書の表を更新する
-- `src` 属性を持つ全ての `<script>` に `?v=<PROTOCOL_VERSION>` を付ける(上の例の `1` は `PROTOCOL_VERSION` の値。`protocol.js` を追加するまでは `1` とし、`index-html.test.js` は全 `<script>` の値が揃っていることだけを検査する)。`src` のないインラインの `<script>` と、CSS の `<link>` には付けない。`tests/unit/coop/index-html.test.js` が、付け忘れと値の不一致、`js/coop/` のファイルの読み込み漏れを検査する。`PROTOCOL_VERSION` を上げたら書き換え、古いファイルがキャッシュから使われるのを防ぐ
+- `src` 属性を持つ全ての `<script>` に `?v=<PROTOCOL_VERSION>` を付ける(上の例の `2` は `PROTOCOL_VERSION` の値。段階3(ゲーム同期)で 1 → 2 に上げた。`index-html.test.js` は全 `<script>` の値が揃っていることだけを検査する)。`src` のないインラインの `<script>` と、CSS の `<link>` には付けない。`tests/unit/coop/index-html.test.js` が、付け忘れと値の不一致、`js/coop/` のファイルの読み込み漏れを検査する。`PROTOCOL_VERSION` を上げたら書き換え、古いファイルがキャッシュから使われるのを防ぐ
 - `js/coop/` は結合しない(ビルド不要の方針。HTTP/2 環境では複数ファイルでも読み込みは十分速い)
 
 ### index.html と CSS の変更(src/client/)
@@ -222,6 +222,7 @@ tests/
 │   │   ├── camera.test.js
 │   │   ├── spawn.test.js
 │   │   ├── input-state.test.js
+│   │   ├── input-manager.test.js  # 例外: ブラウザ専用の input-manager.js のうち、リモート入力と localFlags を偽のイベントで検査
 │   │   ├── join.test.js
 │   │   ├── cue-buffer.test.js
 │   │   ├── net.test.js
@@ -241,9 +242,11 @@ tests/
 ├── integration/
 │   ├── relay.test.js          # createRelayServer で中継サーバーを起動し、クライアントで接続するシナリオ(relay.js はここで検証する)
 │   ├── lobby.test.js          # 本物の中継サーバーで HostSession / GuestSession を動かし、作成・参加・選択の競合・退出・期限切れを検査
+│   ├── game-sync.test.js      # 本物の中継サーバーで HostSession / GuestSession のゲームの部分(待ち合わせ・SNAPSHOT・INPUT・退出)を検査
 │   ├── gauntlet-lobby.test.js # gauntlet.js を vm で動かし、偽の LobbyView / セッションで部屋の作成・参加・ロビー・切断の状態遷移を検査
+│   ├── gauntlet-online.test.js # ホストとゲストの gauntlet.js を2つの vm で動かし、本物の中継サーバーでつないで開始〜ロビーへの復帰を検査
 │   └── gauntlet.test.js       # 本物の gauntlet.js を vm で動かし、複数プレイヤーの振る舞いと1人プレイの回帰を検査
-└── helpers/                   # テスト用の共通処理(MessageRouter 用の偽の接続 fake-connection.js、中継サーバーを起動して ws で接続する relay-client.js、テスト用プレイヤー生成 factories.js、gauntlet.js を vm で起動する gauntlet-vm.js など)
+└── helpers/                   # テスト用の共通処理(MessageRouter 用の偽の接続 fake-connection.js、中継サーバーを起動して ws で接続する relay-client.js、呼ばれた値を記録して待てる recorder.js、テスト用プレイヤー生成 factories.js、gauntlet.js を vm で起動する gauntlet-vm.js など)
 ```
 
 **命名規則**:

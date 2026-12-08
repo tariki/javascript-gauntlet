@@ -46,7 +46,9 @@ Online co-op (in development) goes through a small WebSocket relay server in `sr
 
 With both `npm run dev` and `npm run relay` running, press **H** on the title screen to host a room
 (or **J** to join one with its 6 character room code), then share the invite URL (`?room=CODE`).
-In the lobby, pick a character with the arrow keys and ENTER. Starting the online game itself is still in development.
+In the lobby, pick a character with the arrow keys and ENTER; once everybody has picked one, the host presses **S** to start.
+The host's browser runs the game and the guests see it about 100ms later. After a game over (or the final level)
+everybody goes back to the lobby. Sound effects for the guests, ESC while online and joining a game in progress are still in development.
 When the page is opened from localhost, `?relay=ws://host:port/ws` points it at another relay server.
 The default relay URL (`src/client/js/coop/relay-url.js`) is `ws://localhost:8787/ws`, which only works for local development:
 change it before serving the game to other machines.

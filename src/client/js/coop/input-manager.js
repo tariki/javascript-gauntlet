@@ -1,6 +1,7 @@
 /**
  * Coop.InputManager: キーボード(P1/P2 の2スキーム)とゲームパッド(最大4台)の入力を、
  * コントローラーごとの PlayerInput にする入力層(機能設計書の InputManager、PRD F2)。
+ * オンラインのホストでは、ゲストから届いた INPUT もリモートのコントローラーとして同じ形で返す(PRD F6)。
  * ブラウザ専用(イベントと Gamepad API に依存する)。計算は Coop.InputState に任せる。
  *
  * 既存の Game.Key は押下状態を持たないため、keydown / keyup を自分で購読して押下状態を持つ。
@@ -16,6 +17,7 @@
   'use strict';
 
   const SCHEMES = ['P1', 'P2'];
+  const NUKE_ONLY = { up: false, down: false, left: false, right: false, fire: false, nuke: true };
 
   class InputManager {
     /**
@@ -35,6 +37,7 @@
         P2: { kind: 'keyboard', scheme: 'P2' },
       };
       this.gamepads = [];                    // ゲームパッドの ControllerRef(切断後も残し、再接続で同じものに戻す)
+      this.remotes = [];                     // ピア番号 → リモート(ゲスト)の ControllerRef と最新の INPUT
       this.states = new Map();               // ControllerRef → InputState
       this.joinCallbacks = [];
       this.joinRequests = [];                // poll 中に見つけた参加要求(使い回し)
@@ -102,6 +105,10 @@
         this.checkJoin(controller, state, InputState.isJoinPressed(this.pressed, scheme));
       }
 
+      for (const controller of this.remotes) {
+        if (controller) this.pollRemote(controller);
+      }
+
       this.pollGamepads();
       for (const controller of this.gamepads) {
         const state = this.stateFor(controller);
@@ -118,6 +125,59 @@
       for (const controller of requests) {
         for (const callback of this.joinCallbacks) callback(controller);
       }
+    }
+
+    /**
+     * @param {number} peerIndex - ゲストのピア番号(1〜3)
+     * @returns {object} そのゲストの ControllerRef(同じ番号には同じ参照を返す)
+     */
+    remote(peerIndex) {
+      if (!this.remotes[peerIndex])
+        this.remotes[peerIndex] = { kind: 'remote', peerIndex, flags: 0, seq: 0, nukeLatched: false };
+      return this.remotes[peerIndex];
+    }
+
+    /** ゲストから届いた INPUT を記録する(次の poll で反映する) */
+    setRemote(peerIndex, flags, seq) {
+      const controller = this.remote(peerIndex);
+      controller.flags = flags;
+      controller.seq = seq;
+      // ポーションを押して離したのが同じフレームの間に届いても、1フレームは押したことにする(押す → 離すで発動)
+      if (flags & InputState.toFlags(NUKE_ONLY)) controller.nukeLatched = true;
+    }
+
+    /** ゲストの入力を全て離した状態にする(退出) */
+    clearRemote(peerIndex) {
+      const controller = this.remotes[peerIndex];
+      if (!controller) return;
+      controller.flags = 0;
+      controller.nukeLatched = false;
+      this.stateFor(controller).reset();
+    }
+
+    /** @returns {number} そのゲストの、最後に反映した INPUT の seq */
+    ackSeq(peerIndex) {
+      return this.remotes[peerIndex] ? this.remotes[peerIndex].seq : 0;
+    }
+
+    pollRemote(controller) {
+      const state = this.stateFor(controller);
+      state.advance();
+      InputState.fromFlags(controller.flags, state.current);
+      if (controller.nukeLatched && !state.previous.nuke) state.current.nuke = true;
+      if (state.current.nuke) controller.nukeLatched = false;
+    }
+
+    /**
+     * ゲスト用: 自分の操作(キーボード P1 と接続中のゲームパッド)をまとめた INPUT のビット。poll() の後に呼ぶ
+     * @returns {number}
+     */
+    localFlags() {
+      let flags = InputState.toFlags(this.stateFor(this.keyboard.P1).current);
+      for (const controller of this.gamepads) {
+        if (controller.connected) flags |= InputState.toFlags(this.stateFor(controller).current);
+      }
+      return flags;
     }
 
     checkJoin(controller, state, pressedNow) {

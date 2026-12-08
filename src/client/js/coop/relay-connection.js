@@ -1,5 +1,5 @@
 /**
- * Coop.RelayConnection: 中継サーバーとの WebSocket 接続(JSON の送受信・ping・切断の判定)。
+ * Coop.RelayConnection: 中継サーバーとの WebSocket 接続(JSON とバイナリの送受信・ping・切断の判定)。
  * WebSocket のコンストラクタとタイマーは注入できる(既定はグローバル)。Node.js では `ws` や偽物を渡してテストする。
  * docs/architecture.md の「死活確認」: 10秒ごとに ping、最後の受信から30秒で「接続が切れました」。
  */
@@ -43,6 +43,7 @@
       this.timing = Object.assign({}, config.NET, options.timing);
       this.handlers = new Map();
       this.closeHandler = null;
+      this.binaryHandler = null;
       this.ws = null;
       this.lastReceived = 0;
       this.unansweredSince = null;   // 最後の受信より後に、最初に ping を送った時刻(応答があれば null)
@@ -102,6 +103,26 @@
       this.closeHandler = handler;
     }
 
+    /**
+     * バイナリフレームの受信処理を登録する。handler(from, bytes): from は先頭1バイト(送信元のピア番号)、
+     * bytes はフレーム全体の Uint8Array(ペイロードは bytes[1] から)
+     */
+    onBinary(handler) {
+      this.binaryHandler = handler;
+    }
+
+    /** @returns {boolean} 送れた(bytes は先頭1バイトが宛先のフレーム全体) */
+    sendBinary(bytes) {
+      if (this.finished || !this.ws || this.ws.readyState !== OPEN) return false;
+      this.ws.send(bytes);
+      return true;
+    }
+
+    /** @returns {number} 送信待ちのバイト数(閉じていれば 0) */
+    bufferedAmount() {
+      return (this.ws && !this.finished) ? (this.ws.bufferedAmount || 0) : 0;
+    }
+
     /** @returns {boolean} 送れた */
     send(message) {
       if (this.finished || !this.ws || this.ws.readyState !== OPEN) return false;
@@ -140,7 +161,7 @@
       if (this.finished) return;
       this.lastReceived = this.now();
       this.unansweredSince = null;
-      if (typeof data !== 'string') return;   // バイナリ(SNAPSHOT / INPUT)は段階3で扱う
+      if (typeof data !== 'string') return this.receiveBinary(data);
       let message;
       try {
         message = JSON.parse(data);
@@ -151,6 +172,14 @@
       if (!message || typeof message.type !== 'string') return;
       const handler = this.handlers.get(message.type);
       if (handler) handler(message);
+    }
+
+    receiveBinary(data) {
+      let bytes = null;
+      if (data instanceof ArrayBuffer) bytes = new Uint8Array(data);
+      else if (ArrayBuffer.isView(data)) bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);   // (Node.js の Buffer)
+      if (!bytes || bytes.length < 2 || !this.binaryHandler) return;
+      this.binaryHandler(bytes[0], bytes);
     }
 
     /**
