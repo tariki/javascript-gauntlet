@@ -55,6 +55,25 @@
   }
 
   /**
+   * INPUT のビット(Protocol.INPUT_BIT と同じ値: up 1 / down 2 / left 4 / right 8 / fire 16 / nuke 32)。
+   * INPUT_KEYS の順にビットを割り当てる
+   * @returns {number}
+   */
+  function toFlags(input) {
+    let flags = 0;
+    for (let n = 0; n < INPUT_KEYS.length; n++) {
+      if (input[INPUT_KEYS[n]]) flags |= (1 << n);
+    }
+    return flags;
+  }
+
+  /** @returns {PlayerInput} flags を out に展開する */
+  function fromFlags(flags, out) {
+    for (let n = 0; n < INPUT_KEYS.length; n++) out[INPUT_KEYS[n]] = (flags & (1 << n)) !== 0;
+    return out;
+  }
+
+  /**
    * @param {Object<string, boolean>} pressed - KeyboardEvent.code → 押されているか
    * @param {'P1'|'P2'} scheme
    * @param {PlayerInput} out
@@ -173,6 +192,6 @@
 
   return {
     KEYBOARD, GAMEPAD, InputState,
-    createInput, normalizeCode, readKeyboard, readGamepad, isJoinPressed, isGamepadJoinPressed, findGamepadRef,
+    createInput, toFlags, fromFlags, normalizeCode, readKeyboard, readGamepad, isJoinPressed, isGamepadJoinPressed, findGamepadRef,
   };
 });

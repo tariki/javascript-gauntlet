@@ -14,7 +14,7 @@ function setup() {
       this.closed = false;
       sockets.push(this);
     }
-    send(data) { this.sent.push(JSON.parse(data)); }
+    send(data) { if (typeof data === 'string') this.sent.push(JSON.parse(data)); else (this.binary = this.binary || []).push([...data]); }
     close() { this.closed = true; this.readyState = 3; }
     // テストからの操作
     serverOpen() { this.readyState = 1; this.onopen(); }
@@ -83,6 +83,31 @@ describe('Coop.RelayConnection', () => {
   });
 
   describe('送受信', () => {
+    it('バイナリは送信元と Uint8Array を onBinary に渡す。2バイト未満・処理がないものは無視する', async () => {
+      const { conn, socket } = await opened();
+      socket.onmessage({ data: Uint8Array.of(0, 1).buffer });   // (処理の登録前)
+      const got = [];
+      conn.onBinary((from, bytes) => got.push([from, [...bytes]]));
+      socket.onmessage({ data: Uint8Array.of(2, 9, 8).buffer });
+      socket.onmessage({ data: Buffer.from([0, 7]) });
+      socket.onmessage({ data: Uint8Array.of(1).buffer });
+      socket.onmessage({ data: 42 });
+      assert.deepEqual(got, [[2, [2, 9, 8]], [0, [0, 7]]]);
+    });
+
+    it('sendBinary はそのまま送り、閉じていれば false。bufferedAmount はソケットの値', async () => {
+      const { conn, socket } = await opened();
+      assert.equal(conn.sendBinary(Uint8Array.of(255, 1, 2)), true);
+      assert.deepEqual(socket.binary, [[255, 1, 2]]);
+      assert.equal(conn.bufferedAmount(), 0);
+      socket.bufferedAmount = 1234;
+      assert.equal(conn.bufferedAmount(), 1234);
+      conn.close();
+      assert.equal(conn.sendBinary(Uint8Array.of(1, 2)), false);
+      assert.equal(conn.bufferedAmount(), 0);
+      assert.equal(setup().conn.bufferedAmount(), 0, '接続前');
+    });
+
     it('JSON を種別ごとの処理に渡す。壊れた JSON・種別のないもの・バイナリは無視する', async () => {
       const { conn, socket } = await opened();
       const got = [];

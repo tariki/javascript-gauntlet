@@ -62,3 +62,129 @@ describe('Coop.Protocol', () => {
     });
   });
 });
+
+describe('Coop.Protocol(バイナリ)', () => {
+  describe('INPUT', () => {
+    it('3バイトに書き、読み戻せる。上位2ビットと seq の桁あふれは落とす', () => {
+      const bytes = Protocol.encodeInput(0xFF, 256 + 7);
+      assert.deepEqual([...bytes], [Protocol.MSG.INPUT, 0x3F, 7]);
+      assert.deepEqual(Protocol.decodeInput(bytes, 0), { flags: 0x3F, seq: 7 });
+      const framed = Uint8Array.of(9, ...Protocol.encodeInput(Protocol.INPUT_BIT.UP | Protocol.INPUT_BIT.NUKE, 3));
+      assert.deepEqual(Protocol.decodeInput(framed, 1), { flags: 33, seq: 3 });
+    });
+
+    it('種別・長さが違えば null', () => {
+      assert.equal(Protocol.decodeInput(Uint8Array.of(Protocol.MSG.SNAPSHOT, 0, 0), 0), null);
+      assert.equal(Protocol.decodeInput(Uint8Array.of(Protocol.MSG.INPUT, 0), 0), null);
+      assert.equal(Protocol.decodeInput(Uint8Array.of(Protocol.MSG.INPUT, 0, 0, 0), 0), null);
+    });
+  });
+
+  describe('SNAPSHOT', () => {
+    const { SNAPSHOT } = Protocol;
+
+    /** ヘッダ・プレイヤー・エンティティ・変化・Cue を書いた Uint8Array(先頭に送信元の1バイト) */
+    function build(content) {
+      const buffer = new ArrayBuffer(SNAPSHOT.BUFFER_BYTES);
+      const view = new DataView(buffer, 1);
+      let o = SNAPSHOT.HEADER;
+      for (const p of content.players) { Protocol.writePlayer(view, o, p); o += SNAPSHOT.PLAYER; }
+      for (const e of content.entities) { Protocol.writeEntity(view, o, e); o += SNAPSHOT.ENTITY; }
+      for (const s of content.statics) { Protocol.writeStatic(view, o, s); o += SNAPSHOT.STATIC; }
+      for (const c of content.cues) o = Protocol.writeCue(view, o, c);
+      Protocol.writeHeader(view, Object.assign({}, content, {
+        playerCount: content.players.length, entityCount: content.entities.length,
+        staticCount: content.statics.length, cueCount: content.cues.length,
+      }));
+      return new Uint8Array(buffer, 0, 1 + o);
+    }
+
+    const player = {
+      slot: 2, x: 100, y: 2000, frame: 35, health: 70000, score: 123456, keys: 3, potions: 2,
+      flags: Protocol.PLAYER_FLAG.DEAD | Protocol.PLAYER_FLAG.EXITING, hurting: 300, healing: 4,
+      exitCount: 5, exitMax: 30, exitDx: -12, exitDy: 40000, ackSeq: 9,
+    };
+    const cues = [
+      { kind: 'sound', sound: 17 }, { kind: 'extraLife' }, { kind: 'help', nlevel: 3 }, { kind: 'state', state: 'won' },
+      { kind: 'notice', notice: 'joined', slot: 1 }, { kind: 'music', action: 'fade' },
+      { kind: 'fx', fx: 1, x: 640, y: 320, delay: 5 },
+    ];
+    const content = {
+      tick: 123456789, nlevel: 7, viewport: { x: 10.25, y: 3.5, w: 768 }, lives: 4,
+      players: [player, Object.assign({}, player, { slot: 0, flags: 0 })],
+      entities: [{ id: 3, gen: 2, sx: 10, sy: 5, x: 64, y: 96, w: 32, h: 32 }, { id: 900, gen: 255, sx: 1, sy: 2, x: 3, y: 4, w: 5, h: 6 }],
+      statics: [{ id: 5, removed: true, sx: 1, sy: 2, x: 3, y: 4, w: 32, h: 32 }],
+      cues,
+    };
+
+    it('書いたものを読み戻せる(値は型の範囲に丸める)', () => {
+      const bytes = build(content);
+      const out = Protocol.createSnapshot();
+      assert.equal(Protocol.readSnapshot(bytes, 1, out), true);
+      assert.equal(out.tick, 123456789);
+      assert.equal(out.nlevel, 7);
+      assert.deepEqual(out.viewport, { x: 10.25, y: 3.5, w: 768 });
+      assert.equal(out.lives, 4);
+      assert.equal(out.playerCount, 2);
+      assert.deepEqual(out.players[0], Object.assign({}, player, {
+        health: 65535, flags: player.flags | Protocol.PLAYER_FLAG.JOINED, hurting: 255, exitDy: 32767,
+      }));
+      assert.equal(out.players[1].flags, Protocol.PLAYER_FLAG.JOINED, '参加中の bit0 は常に立てる');
+      assert.equal(out.entityCount, 2);
+      assert.deepEqual(out.entities.slice(0, 2), content.entities);
+      assert.equal(out.staticCount, 1);
+      assert.deepEqual(out.statics[0], content.statics[0]);
+      assert.deepEqual(out.cues, cues);
+    });
+
+    it('読み込み先の要素を使い回す', () => {
+      const out = Protocol.createSnapshot();
+      Protocol.readSnapshot(build(content), 1, out);
+      const first = out.entities[0];
+      Protocol.readSnapshot(build(Object.assign({}, content, { entities: [], cues: [] })), 1, out);
+      assert.equal(out.entityCount, 0);
+      assert.equal(out.entities[0], first);
+      assert.deepEqual(out.cues, []);
+    });
+
+    it('種別・長さ・件数・Cue が合わなければ false', () => {
+      const out = Protocol.createSnapshot();
+      const good = build(content);
+      assert.equal(Protocol.readSnapshot(good.subarray(0, good.length - 1), 1, out), false, '短い');
+      const longer = new Uint8Array(good.length + 1);
+      longer.set(good);
+      assert.equal(Protocol.readSnapshot(longer, 1, out), false, '余り');
+      assert.equal(Protocol.readSnapshot(Uint8Array.of(0, Protocol.MSG.INPUT, 0, 0), 1, out), false);
+      assert.equal(Protocol.readSnapshot(Uint8Array.of(0, Protocol.MSG.SNAPSHOT), 1, out), false);
+      const badCount = build(Object.assign({}, content, { cues: [] }));
+      new DataView(badCount.buffer, 1).setUint8(13, 5);
+      assert.equal(Protocol.readSnapshot(badCount, 1, out), false, 'プレイヤーが5人');
+      const badSlot = build(Object.assign({}, content, { players: [Object.assign({}, player, { slot: 4 })], cues: [] }));
+      assert.equal(Protocol.readSnapshot(badSlot, 1, out), false, 'slot が範囲外');
+      for (const bad of [[9], [Protocol.CUE.state, 2], [Protocol.CUE.notice, 7, 0], [Protocol.CUE.music, 4]]) {
+        const bytes = build(Object.assign({}, content, { cues: [] }));
+        const grown = new Uint8Array(bytes.length + bad.length);
+        grown.set(bytes);
+        grown.set(bad, bytes.length);
+        new DataView(grown.buffer, 1).setUint8(18, 1);
+        assert.equal(Protocol.readSnapshot(grown, 1, out), false, `Cue ${bad}`);
+      }
+      const cut = build(Object.assign({}, content, { cues: [{ kind: 'fx', fx: 0, x: 0, y: 0, delay: 0 }] }));
+      assert.equal(Protocol.readSnapshot(cut.subarray(0, cut.length - 1), 1, out), false, 'Cue の途中で終わる');
+    });
+
+    it('知らない Cue は書かない。cueSize は種別ごとのバイト数', () => {
+      const view = new DataView(new ArrayBuffer(8));
+      assert.equal(Protocol.writeCue(view, 2, { kind: 'unknown' }), 2);
+      assert.deepEqual(cues.map(Protocol.cueSize), [2, 1, 2, 2, 3, 2, 7]);
+      assert.equal(Protocol.cueSize({ kind: 'x' }), 0);
+    });
+
+    it('SOUND / FX の番号表', () => {
+      assert.equal(Protocol.SOUND.length, 21);
+      assert.equal(Protocol.SOUND[0], 'gameover');
+      assert.equal(Protocol.SOUND[20], 'opendoor');
+      assert.deepEqual([...Protocol.FX], ['GENERATOR_DEATH', 'MONSTER_DEATH', 'WEAPON_HIT']);
+    });
+  });
+});

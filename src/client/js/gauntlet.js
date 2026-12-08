@@ -106,6 +106,7 @@ Gauntlet = function() {
         SCORE:   "gauntlet.score",
         WHO:     "gauntlet.who"
       },
+      DUNGEON_ONE  = 8,               // nlevel of the first real level (after Training 1-7) - where a new game starts after winning or a game over
       NAME_STORAGE = "gauntlet.name", // online display name (not in STORAGE, so a version change does not clear it)
       DEBUG = {
         RESET:      Game.qsBool("reset"),
@@ -162,8 +163,8 @@ Gauntlet = function() {
       initial: 'booting',
       events: [
         { name: 'ready',  from: 'booting',               to: 'menu'     }, // initial page loads images and sounds then transitions to 'menu'
-        { name: 'start',  from: 'menu',                  to: 'starting' }, // start a new game from the menu
-        { name: 'load',   from: ['starting', 'playing'], to: 'loading'  }, // start loading a new level (either to start a new game, or next level while playing)
+        { name: 'start',  from: ['menu', 'lobby'],       to: 'starting' }, // start a new game from the menu (or from the online lobby - PRD F6)
+        { name: 'load',   from: ['starting', 'playing', 'help', 'loading'], to: 'loading' }, // start loading a new level (either to start a new game, or next level while playing) (help/loading: only an online guest, following the host)
         { name: 'play',   from: 'loading',               to: 'playing'  }, // play the level after loading it
         { name: 'help',   from: ['loading', 'playing'],  to: 'help'     }, // pause the game to show a help topic
         { name: 'resume', from: 'help',                  to: 'playing'  }, // resume playing after showing a help topic
@@ -176,8 +177,14 @@ Gauntlet = function() {
         { name: 'joined',     from: 'joining',           to: 'lobby'        }, // online: the room was created/joined
         { name: 'cancel',     from: ['joining', 'lobby'], to: 'menu'        }, // online: back to the menu (the host closes the room)
         { name: 'disconnect',                            to: 'disconnected' }, // online: the room closed or the connection was lost (from any state)
-        { name: 'dismiss',    from: 'disconnected',      to: 'menu'         }  // online: OK on the disconnected message
-      ]
+        { name: 'dismiss',    from: 'disconnected',      to: 'menu'         }, // online: OK on the disconnected message
+        { name: 'backtolobby', from: ['starting', 'loading', 'playing', 'help', 'lost', 'won'], to: 'lobby' } // online: the game is over - everybody goes back to the lobby (PRD F6)
+      ],
+      error: function(eventName, from, to, args, errorCode, errorMessage, e) { // an online guest follows the host's state - a late/duplicate cue is not a bug (exceptions in callbacks still are)
+        if ((game.mode === 'guest') && (errorCode !== StateMachine.Error.INVALID_CALLBACK))
+          return console.warn("guest: ignored '" + eventName + "' in state '" + from + "'");
+        throw e || errorMessage; // (the default behavior)
+      }
     },
 
     pubsub: [
@@ -264,9 +271,9 @@ Gauntlet = function() {
       { key: Game.Key.THREE,  mode: 'up',   state: 'menu',    action: function()    { this.start(PLAYER.WIZARD);       } },
       { key: Game.Key.FOUR,   mode: 'up',   state: 'menu',    action: function()    { this.start(PLAYER.ELF);          } },
       { key: Game.Key.ESC,    mode: 'up',   state: 'playing', action: function()    { this.quit();                     } },
-      { key: Game.Key.ESC,    mode: 'up',   state: 'help',    action: function()    { this.resume();                   } },
-      { key: Game.Key.RETURN, mode: 'up',   state: 'help',    action: function()    { this.resume();                   } },
-      { key: Game.Key.SPACE,  mode: 'up',   state: 'help',    action: function()    { this.resume();                   } },
+      { key: Game.Key.ESC,    mode: 'up',   state: 'help',    action: function()    { this.resumeHelp();               } },
+      { key: Game.Key.RETURN, mode: 'up',   state: 'help',    action: function()    { this.resumeHelp();               } },
+      { key: Game.Key.SPACE,  mode: 'up',   state: 'help',    action: function()    { this.resumeHelp();               } },
       { key: Game.Key.H,      mode: 'up',   state: 'menu',    action: function()    { this.host();                     } },
       { key: Game.Key.J,      mode: 'up',   state: 'menu',    action: function()    { this.join();                     } },
       { key: Game.Key.RETURN, mode: 'up',   state: 'joining', action: function()    { this.submitOnlineForm();         } },
@@ -358,6 +365,13 @@ Gauntlet = function() {
         this.input       = this.createInput();
         this.pendingJoins = []; // controllers that asked to join while joining was on hold (e.g. during the exit animation)
         this.online      = { mode: null, session: null, view: null, code: null, myIndex: null, state: null, cursor: 0, busy: false }; // online room and lobby (PRD F7)
+        this.mode        = 'local';         // 'local', or an online game: 'host' (simulates, sends snapshots) / 'guest' (draws the host's snapshots) (PRD F6)
+        this.net         = Coop.NullNet;    // port game.net (docs/architecture.md) - the host's HostNet during an online game
+        this.guest       = null;            // the guest's drawing state during an online game (see onGuestGameStart)
+        this.loadToken   = 0;               // counts level loads (a late image load callback of an older load is ignored)
+        this.fader       = null;            // the game over/victory fade (Animator) while it runs
+        this.drawFrame   = 0;               // the frame of the last draw (the host's snapshot tick)
+        this.snapshotSrc = null;            // the host's snapshot source (reused - see snapshotSource)
         this.viewport    = new Viewport();
         this.scoreboard  = new Scoreboard(cfg.levels[this.loadLevel()], this.loadHighScore(), this.loadHighWho(), this.team.players);
         this.render      = new Render(resources.images);
@@ -413,12 +427,36 @@ Gauntlet = function() {
       this.sounds.playMenuMusic();
     },
 
-    onstart: function(event, previous, current, type, nlevel, controller) {
+    onstart: function(event, previous, current, type, nlevel, controller) { // online: type is the lobby members [{ index, slot }] (host), nothing (guest)
       set_clear(this.pendingJoins);
-      this.scoreboard.refreshSlots(this.team.players, Coop.ScoreboardState.MODE.LOCAL); // empty slots show PRESS START from now on (PRD F5)
+      this.scoreboard.refreshSlots(this.team.players, this.slotMode()); // empty slots show PRESS START (online: WAITING) from now on (PRD F5)
+      if (this.mode === 'guest')
+        return; // the host's level_load tells which level to load
       this.teamRules.reset(DEBUG.LIVES); // 5 team lives (PRD F4)
-      this.joinPlayers(type, controller || this.input.keyboard.P1); // keyboard P1 only when started with the 1-4 keys
+      if (this.mode === 'host')
+        this.joinMembers(type);
+      else
+        this.joinPlayers(type, controller || this.input.keyboard.P1); // keyboard P1 only when started with the 1-4 keys
       this.load(to.number(nlevel, this.loadLevel()));
+    },
+
+    slotMode: function() {
+      return (this.mode === 'local') ? Coop.ScoreboardState.MODE.LOCAL : Coop.ScoreboardState.MODE.ONLINE;
+    },
+
+    joinMembers: function(members) { // online host: everybody in the lobby plays the character they chose (the host on keyboard P1, the guests on their remote input)
+      var n, m, players = this.team.players;
+      for(n = 0 ; n < players.length ; n++) {
+        if (players[n].joined)
+          players[n].leave();
+        players[n].spectating = false;
+      }
+      for(n = 0 ; n < members.length ; n++) {
+        m = members[n];
+        if (m.index !== Coop.Protocol.PEER.HOST)
+          this.input.clearRemote(m.index);
+        players[m.slot].join(PLAYERS[m.slot], (m.index === Coop.Protocol.PEER.HOST) ? this.input.keyboard.P1 : this.input.remote(m.index));
+      }
     },
 
     joinPlayers: function(type, controller) {
@@ -444,6 +482,8 @@ Gauntlet = function() {
     //---------------------------------------------
 
     onJoinRequest: function(controller) { // an unassigned controller pressed its join button (keyboard P2: F, gamepad: START)
+      if (this.mode !== 'local')
+        return; // online: one player per browser (joining a game in progress online comes with stage 4)
       if (this.is('menu')) {
         if (controller.kind === 'gamepad')
           this.start(PLAYER.WARRIOR, undefined, controller); // gamepad START from the menu starts a new game
@@ -515,7 +555,17 @@ Gauntlet = function() {
     onload: function(event, previous, current, nlevel) {
       var level    = cfg.levels[nlevel],
           self     = this,
-          onloaded = function() { $('booting').hide(); self.play(new Map(nlevel)); };
+          onloaded = function() {
+            var map;
+            $('booting').hide();
+            if (!self.is('loading') || (self.loadToken !== token))
+              return; // (left the game, or loaded another level - e.g. the online guest was told to - while the image was loading)
+            if (self.mode === 'guest')
+              return self.onGuestLevelLoaded(new Map(nlevel, true));
+            map = new Map(nlevel);
+            self.net.onLevelLoaded(map, function() { if (self.is('loading') && (self.loadToken === token)) self.play(map); }); // online host: wait for the guests (UC6)
+          },
+          token = ++this.loadToken;
       if (level.source) {
         onloaded();
       }
@@ -527,6 +577,11 @@ Gauntlet = function() {
 
     onplay: function(event, previous, current, map) {
       this.map = map;
+      if (this.mode === 'guest') { // the host places the players and saves the progress
+        publish(EVENT.START_LEVEL, map); // (viewport, scoreboard and music)
+        return;
+      }
+      this.net.addCue({ kind: 'state', state: 'playing' });
       this.placePlayers(map);
       this.saveLevel(map.nlevel);
       this.saveHighScore(); // a convenient place to save in-progress high scores without writing to local storage at 60fps
@@ -535,18 +590,33 @@ Gauntlet = function() {
         this.help(map.level.help);
     },
 
-    onwin:  function(event, previous, current) { this.winlosefade(15000); this.saveLevel(8); },
-    onlose: function(event, previous, current) { this.winlosefade(10000); this.sounds.onGameOver(); },
+    onwin:  function(event, previous, current) { this.net.addCue({ kind: 'state', state: 'won'  }); this.winlosefade(15000); if (this.mode !== 'guest') this.saveLevel(DUNGEON_ONE); },
+    onlose: function(event, previous, current) { this.net.addCue({ kind: 'state', state: 'lost' }); this.winlosefade(10000); this.sounds.onGameOver(); if ((this.mode !== 'guest') && (this.map.nlevel > DUNGEON_ONE)) this.saveLevel(DUNGEON_ONE); }, // the next game starts over from Dungeon One (in training: from the same training level)
+
+    onresume: function(event, previous, current) { this.net.addCue({ kind: 'state', state: 'playing' }); },
 
     winlosefade: function(duration) {
-      var finish   = function()      { game.runner.canvas.fade(1);  game.finish(); },
+      var finish   = function()      { if (game.fader !== animator) return; game.fader = null; game.runner.canvas.fade(1); game.endGame(); }, // (not when the fade was stopped by leaving the online game - Animator.stop calls onComplete)
           animate  = function(value) { game.runner.canvas.fade(1 - value);         },
           animator = new Animator({ duration: duration, transition: Animator.tx.easeOut, onComplete: finish }).addSubject(animate);
+      this.fader = animator;
       animator.play();
       game.viewport.zoomout(true);
     },
 
+    endGame: function() { // after the game over/victory fade: back to the menu, or (online) everybody back to the lobby
+      if (this.mode === 'local') {
+        if (this.can('finish'))
+          this.finish();
+      }
+      else if (this.can('backtolobby')) {
+        this.backtolobby();
+      }
+    },
+
     onbeforequit: function(event, previous, current) {
+      if (this.mode !== 'local')
+        return false; // online: ESC (closing the room / leaving) comes with stage 4
       if (!confirm('Quit Game?'))
         return false;
     },
@@ -556,13 +626,37 @@ Gauntlet = function() {
     },
 
     onfinish: function(event, previous, current) {
-      var n, players = this.team.players;
       this.saveHighScore();
+      this.leaveGame();
+    },
+
+    onbacktolobby: function(event, previous, current) {
+      if (this.mode === 'host') {
+        this.saveHighScore();
+        if (this.online.session)
+          this.online.session.endGame(); // (lobby_state: started = false - the guests go back too)
+      }
+      this.leaveGame();
+    },
+
+    leaveGame: function() { // the game is over (or the online room was left): nobody plays, local mode again
+      var n, fader, players = this.team.players;
+      if (this.mode === 'guest')
+        this.scoreboard.refreshHighScore(this.loadHighScore(), this.loadHighWho()); // (the guest showed the host's high score)
       set_clear(this.pendingJoins);
       for(n = 0 ; n < players.length ; n++) {
         if (players[n].joined)
           players[n].leave();
       }
+      this.mode  = 'local';
+      this.net   = Coop.NullNet;
+      this.guest = null;
+      fader = this.fader;
+      this.fader = null; // (first - stopping calls the fade's onComplete, which then does nothing)
+      if (fader)
+        fader.stop(); // (left the online room during the fade)
+      this.viewport.zoomout(false);
+      this.runner.canvas.fade(1);
       this.scoreboard.refreshSlots(players, Coop.ScoreboardState.MODE.MENU); // back to PRESS N TO START
       this.scoreboard.clearNotice();
     },
@@ -632,9 +726,14 @@ Gauntlet = function() {
           options = {
             url:            Coop.RELAY_URL,
             getHighScore:   function()       { return self.loadHighScore(); },
-            onLobbyState:   function(state)  { if (online.session === session) { online.state = state; self.refreshLobby(); } },
+            onLobbyState:   function(state)  { if (online.session === session) self.onLobbyState(state); },
             onSelectResult: function(result) { if ((online.session === session) && !result.ok && self.is('lobby')) self.lobbyView().flash(Coop.Lobby.MESSAGE.TAKEN); },
-            onClosed:       function(reason) { if (online.session === session) self.onOnlineClosed(reason); }
+            onClosed:       function(reason) { if (online.session === session) self.onOnlineClosed(reason); },
+            onInput:        function(index, flags, seq) { if (online.session === session) self.input.setRemote(index, flags, seq); },   // (host)
+            onPeerLeft:     function(index)  { if (online.session === session) self.onGuestLeft(index); },                       // (host)
+            onGameStart:    function(nlevel, highScore) { if (online.session === session) self.onGuestGameStart(nlevel, highScore); }, // (guest)
+            onLevelLoad:    function(nlevel) { if (online.session === session) self.onGuestLevelLoad(nlevel); },                 // (guest)
+            onCue:          function(cue, stale) { if (online.session === session) self.onGuestCue(cue, stale); }               // (guest)
           };
       session = (mode === 'host') ? new Coop.HostSession(options) : new Coop.GuestSession(options);
       return session;
@@ -694,9 +793,119 @@ Gauntlet = function() {
         view.copy(Coop.Lobby.inviteUrl(location.href, this.online.code)).then(function() { view.flash('COPIED!'); }, function() { view.flash(Coop.Lobby.MESSAGE.COPY_MANUALLY, 5000); });
     },
 
-    startOnline: function() { // starting the game in sync with the guests comes with PRD F6 (stage 3)
-      if (this.is('lobby') && (this.online.mode === 'host') && this.online.session.canStart())
-        this.lobbyView().flash(Coop.Lobby.MESSAGE.START_PENDING, 4000);
+    onLobbyState: function(state) {
+      this.online.state = state;
+      if ((this.mode === 'guest') && !state.started && !this.is('won') && !this.is('lost') && this.can('backtolobby'))
+        this.backtolobby(); // the host went back to the lobby (a guest in won/lost goes back after its own fade)
+      this.refreshLobby();
+    },
+
+    startOnline: function() { // the host starts the game for everybody in the lobby (PRD F6)
+      var members, self = this, online = this.online;
+      if (!this.is('lobby') || (online.mode !== 'host'))
+        return;
+      members = online.session.startGame(this.loadLevel());
+      if (!members)
+        return;
+      this.mode = 'host';
+      this.net  = online.session.net(function() { return self.snapshotSource(); }, TILE);
+      this.lobbyView().clear();
+      this.start(members);
+    },
+
+    snapshotSource: function() { // what HostNet sends (read right after draw - see Coop.SnapshotBuilder)
+      var self = this, src = this.snapshotSrc || (this.snapshotSrc = {
+        tile:   TILE,
+        ackSeq: function(p) { return (p.controller && (p.controller.kind === 'remote')) ? self.input.ackSeq(p.controller.peerIndex) : 0; }
+      });
+      src.tick     = this.drawFrame;
+      src.nlevel   = this.map.nlevel;
+      src.viewport = this.viewport;
+      src.lives    = this.team.lives;
+      src.players  = this.team.players;
+      src.entities = this.map.entities;
+      src.slow     = this.is('lost') || this.is('won');
+      return src;
+    },
+
+    onGuestLeft: function(index) { // online host: a guest left during the game - their character leaves, the game goes on (team lives unchanged)
+      var n, p, players = this.team.players, controller = this.input.remote(index);
+      this.input.clearRemote(index);
+      for(n = 0 ; n < players.length ; n++) {
+        p = players[n];
+        if (p.joined && (p.controller === controller)) {
+          p.leave();
+          if (this.map)
+            this.map.unoccupy(p);
+          if (this.team.levelExiting && (this.team.exitingSlot === p.slot) && this.is('playing'))
+            this.nextLevel(); // (left while walking into the exit - the others would wait forever)
+          else if (this.is('playing') && !this.team.over && this.teamRules.allSpectating()) {
+            this.team.over = true;
+            this.lose();
+          }
+        }
+      }
+    },
+
+    //---------------------------------------------
+    // ONLINE GUEST: FOLLOWING THE HOST'S GAME (PRD F6)
+    //---------------------------------------------
+
+    onGuestGameStart: function(nlevel, highScore) { // (the level comes with level_load)
+      if ((this.mode === 'guest') && (this.is('won') || this.is('lost')))
+        this.backtolobby(); // the host started the next game while this guest's (later) fade was still running
+      if (!this.is('lobby') || (this.online.mode !== 'join'))
+        return;
+      this.mode  = 'guest';
+      this.net   = Coop.NullNet;
+      this.guest = {
+        adapter: new Coop.PlayerViewAdapter(PLAYERS, function() { return Game.createCanvas(STILE + 2*FX.PLAYER_GLOW.border, STILE + 2*FX.PLAYER_GLOW.border); }),
+        view:    Coop.Interpolator.createView(),
+        map:     null,  // the level being loaded (background only)
+        play:    false  // the host said 'playing' before the level was loaded
+      };
+      this.scoreboard.refreshHighScore(highScore, this.scoreboard.high.who); // the host's high score (raised by the scores in the snapshots)
+      this.lobbyView().clear();
+      this.start();
+    },
+
+    onGuestLevelLoad: function(nlevel) {
+      if ((this.mode !== 'guest') || !cfg.levels[nlevel] || !this.can('load'))
+        return;
+      this.guest.map  = null;
+      this.guest.play = false;
+      this.load(nlevel);
+    },
+
+    onGuestLevelLoaded: function(map) {
+      this.guest.map = map;
+      this.online.session.sendLevelReady(map.nlevel);
+      if (this.guest.play)
+        this.play(map);
+    },
+
+    onGuestCue: function(cue, stale) { // a cue from the host, when the guest's (delayed) picture reaches it. Sounds, music and fx come with stage 4 (stale: too old to play a sound/fx - used from stage 4)
+      if (this.mode !== 'guest')
+        return;
+      if (cue.kind === 'state') {
+        if (cue.state === 'playing') {
+          if (this.is('help'))
+            this.resume();
+          else if (this.is('loading') && this.guest.map)
+            this.play(this.guest.map);
+          else if (this.is('loading'))
+            this.guest.play = true;
+        }
+        else if ((cue.state === 'lost') && this.can('lose')) {
+          this.lose();
+        }
+        else if ((cue.state === 'won') && this.can('win')) {
+          this.win();
+        }
+      }
+      else if ((cue.kind === 'help') && this.is('playing') && cfg.levels[cue.nlevel] && cfg.levels[cue.nlevel].help) {
+        this.help(cfg.levels[cue.nlevel].help);
+      }
     },
 
     oncancel: function(event, previous, current) {
@@ -705,6 +914,8 @@ Gauntlet = function() {
 
     leaveOnline: function() {
       var online = this.online, session = online.session;
+      if (this.mode !== 'local')
+        this.leaveGame(); // (the room closed during a game)
       online.session = null;
       online.state   = null;
       online.code    = null;
@@ -724,11 +935,21 @@ Gauntlet = function() {
     onenterdisconnected: function(event, previous, current, text) { this.lobbyView().showMessage(text); },
     onleavedisconnected: function(event, previous, current)       { this.lobbyView().clear();           },
 
-    onenterhelp: function(event, previous, current, msg) { $('help').update(msg).show(); setTimeout(this.autoresume.bind(this), 4000); },
+    onenterhelp: function(event, previous, current, msg) {
+      $('help').update(msg).show();
+      if (this.mode === 'guest')
+        return; // (the host's 'playing' cue resumes)
+      this.net.addCue({ kind: 'help', nlevel: this.map.nlevel });
+      setTimeout(this.autoresume.bind(this), 4000);
+    },
     onleavehelp: function(event, previous, current)      { $('help').hide();                                                           },
 
     autoresume: function() {
-      if (this.is('help'))
+      this.resumeHelp();
+    },
+
+    resumeHelp: function() { // (an online guest resumes when the host does)
+      if (this.is('help') && (this.mode !== 'guest'))
         this.resume();
     },
 
@@ -745,6 +966,8 @@ Gauntlet = function() {
     update: function(frame) {
       var n, p, players;
       this.input.poll(); // every frame (gamepads must be polled, and gamepad START can start a game from the menu)
+      if (this.mode === 'guest')
+        return this.online.session && this.online.session.sendInput(this.is('playing') ? this.input.localFlags() : 0); // the host simulates - the guest only sends its buttons (when they change)
       if (!this.is('playing'))
         this.inputLive = false;
       if (this.canUpdate) {
@@ -782,6 +1005,9 @@ Gauntlet = function() {
 
     draw: function(ctx, frame) {
       var n, p, players;
+      if (this.mode === 'guest')
+        return this.drawGuest(ctx, frame);
+      this.drawFrame = frame;
       if (this.canDraw) {
         players = this.team.players;
         this.render.map(     ctx, frame, this.viewport, this.map);
@@ -793,10 +1019,46 @@ Gauntlet = function() {
           if (p.joined)
             this.scoreboard.refreshPlayer(p);
         }
-        this.scoreboard.refreshSlots(players, Coop.ScoreboardState.MODE.LOCAL); // PRESS START / SPECTATING (only changes the DOM when a slot changes)
+        this.scoreboard.refreshSlots(players, this.slotMode()); // PRESS START (online: WAITING) / SPECTATING (only changes the DOM when a slot changes)
         this.scoreboard.refreshLives(this.team.lives);
+        this.net.afterDraw(frame); // online host: a snapshot every 3 frames (reads what was just drawn - see Render.entities)
       }
       this.debugHeap(frame);
+    },
+
+    drawGuest: function(ctx, frame) { // online guest: the host's snapshots, about 100ms behind (docs/functional-design.md A5)
+      var n, p, players, g = this.guest, view = g.view, session = this.online.session;
+      if (!session || !session.interpolatedView(view)) // (also hands over the cues the picture has reached - they may change the state)
+        return;
+      if (!this.canDraw || (this.mode !== 'guest') || !this.map || (view.nlevel !== this.map.nlevel))
+        return;
+      this.followSnapshot(view.viewport);
+      this.render.map(ctx, frame, this.viewport, this.map);
+      this.render.statics(ctx, view.tick, this.viewport, session.statics());
+      this.render.snapshot(ctx, this.viewport, view);
+      players = g.adapter.update(view);
+      for(n = 0 ; n < players.length ; n++) {
+        p = players[n];
+        if (p.visible())
+          this.render.player(ctx, view.tick, this.viewport, p);
+        if (p.joined)
+          this.scoreboard.refreshPlayer(p);
+      }
+      this.scoreboard.refreshSlots(players, Coop.ScoreboardState.MODE.ONLINE);
+      this.scoreboard.refreshLives(view.lives);
+    },
+
+    followSnapshot: function(vp) { // the guest's camera is the host's (including the zoom out after the game)
+      var viewport = this.viewport;
+      if (vp.w !== viewport.w) {
+        viewport.w  = vp.w;
+        viewport.h  = vp.w * (VIEWPORT.TH / VIEWPORT.TW);
+        viewport.tw = viewport.w / TILE;
+        viewport.th = viewport.h / TILE;
+        this.runner.setSize(Math.round(viewport.w), Math.round(viewport.h));
+      }
+      viewport.x = vp.x;
+      viewport.y = vp.y;
     },
 
     //------------------------
@@ -946,11 +1208,24 @@ Gauntlet = function() {
     },
 
     checkCoopConfig: function() {
-      if ((typeof Coop === 'undefined') || !Coop.config || !Coop.TeamRules || !Coop.Targeting || !Coop.Collision || !Coop.Camera || !Coop.Spawn || !Coop.InputState || !Coop.Join || !Coop.InputManager || !Coop.ScoreboardState)
+      if ((typeof Coop === 'undefined') || !Coop.config || !Coop.TeamRules || !Coop.Targeting || !Coop.Collision || !Coop.Camera || !Coop.Spawn || !Coop.InputState || !Coop.Join || !Coop.InputManager || !Coop.ScoreboardState || !Coop.NullNet || !Coop.Interpolator || !Coop.PlayerViewAdapter)
         throw new Error("js/coop/*.js must be loaded before js/gauntlet.js (see index.html)");
       var config = Coop.config;
       if ((config.FPS !== FPS) || (config.TILE !== TILE) || (config.VIEWPORT.TW !== VIEWPORT.TW) || (config.VIEWPORT.TH !== VIEWPORT.TH))
         console.error("Coop.config (FPS/TILE/VIEWPORT) does not match gauntlet.js constants");
+      this.checkCueTables();
+    },
+
+    checkCueTables: function() { // the SOUND/FX numbers of the online cues must name real sounds/fx (docs/architecture.md)
+      var n, ids = cfg.sounds.map(function(sound) { return sound.id; });
+      for(n = 0 ; n < Coop.Protocol.SOUND.length ; n++) {
+        if (ids.indexOf(Coop.Protocol.SOUND[n]) < 0)
+          console.error("Coop.Protocol.SOUND: unknown sound " + Coop.Protocol.SOUND[n]);
+      }
+      for(n = 0 ; n < Coop.Protocol.FX.length ; n++) {
+        if (!FX[Coop.Protocol.FX[n]])
+          console.error("Coop.Protocol.FX: unknown fx " + Coop.Protocol.FX[n]);
+      }
     },
 
     clean: function(storage) {
@@ -970,8 +1245,8 @@ Gauntlet = function() {
 
   var Map = Class.create({
 
-    initialize: function(nlevel) {
-      this.setupLevel(nlevel);
+    initialize: function(nlevel, backgroundOnly) { // backgroundOnly: the online guest (walls and floor only - the host sends the entities)
+      this.setupLevel(nlevel, backgroundOnly);
     },
 
     cell: function(x, y) {
@@ -1151,7 +1426,7 @@ Gauntlet = function() {
 
     //-------------------------------------------------------------------------
 
-    setupLevel: function(nlevel) {
+    setupLevel: function(nlevel, backgroundOnly) {
 
       var level  = cfg.levels[nlevel],
           source = level.source,
@@ -1204,6 +1479,8 @@ Gauntlet = function() {
         else
           cell.shadow = shadowtype(tx, ty, map);
 
+        if (backgroundOnly)
+          return;
         if (isexit(pixel))
           self.addExit(x, y, DOOR.EXIT);
         else if (isdoor(pixel))
@@ -1233,6 +1510,7 @@ Gauntlet = function() {
       if (pool && pool.length) {
         entity = pool.pop();
         entity.initialize.apply(entity, args);
+        entity.gen = ((entity.gen || 0) + 1) & 0xFF; // reused: a different monster/weapon from the guest's point of view (no interpolation between them)
       }
       else {
         cfunc  = klass.bind.apply(klass, [null].concat(args)); // sneaky way to use Function.apply(args) on a constructor
@@ -2244,9 +2522,28 @@ Gauntlet = function() {
       var n, max, entity, sf, sprites = this.sprites.entities;
       for(n = 0, max = entities.length ; n < max ; n++) {
         entity = entities[n];
-        if (entity.active && (!entity.onrender || entity.onrender(frame) !== false) && !viewport.outside(entity.x, entity.y, TILE, TILE)) {
-          this.sprite(ctx, sprites, viewport, entity.type.sx + (entity.frame || 0), entity.type.sy, entity.x + (entity.dx || 0), entity.y + (entity.dy || 0), TILE + (entity.dw || 0), TILE + (entity.dh || 0));
+        if (entity.active) {
+          entity.rendered = !entity.onrender || (entity.onrender(frame) !== false); // (the online host only sends what is drawn - e.g. not an invisible monster)
+          if (entity.rendered && !viewport.outside(entity.x, entity.y, TILE, TILE))
+            this.sprite(ctx, sprites, viewport, entity.type.sx + (entity.frame || 0), entity.type.sy, entity.x + (entity.dx || 0), entity.y + (entity.dy || 0), TILE + (entity.dw || 0), TILE + (entity.dh || 0));
         }
+      }
+    },
+
+    statics: function(ctx, tick, viewport, statics) { // online guest: doors, treasure, generators and exits (treasure animates from the host's tick)
+      var id, max, s, sprites = this.sprites.entities;
+      for(id = 0, max = statics.length ; id < max ; id++) {
+        s = statics[id];
+        if (s && !viewport.outside(s.x, s.y, s.w, s.h))
+          this.sprite(ctx, sprites, viewport, s.sx + (s.anim ? animate(tick, s.anim.fpf, s.anim.frames) : 0), s.sy, s.x, s.y, s.w, s.h);
+      }
+    },
+
+    snapshot: function(ctx, viewport, view) { // online guest: monsters and weapons from the (interpolated) snapshot
+      var n, e, sprites = this.sprites.entities;
+      for(n = 0 ; n < view.entityCount ; n++) {
+        e = view.entities[n];
+        this.sprite(ctx, sprites, viewport, e.sx, e.sy, e.x, e.y, e.w, e.h);
       }
     }
 

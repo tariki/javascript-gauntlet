@@ -26,7 +26,6 @@
     IDLE: '部屋の有効期限が切れました',
     TAKEN: 'そのキャラクターは選択済みです',
     INVALID_CODE: '部屋コードは6文字の英数字です',
-    START_PENDING: 'オンラインのゲーム開始は次の段階で対応します',
     COPY_MANUALLY: 'PRESS CTRL+C (CMD+C) TO COPY THE URL',
   });
 
@@ -54,6 +53,7 @@
     /** @param {string} hostName - ホストの表示名(正規化する) */
     constructor(hostName) {
       this.members = new Map();
+      this.started = false;   // ゲーム中(ゲーム中に入ったゲストは次のゲームを待つ)
       this.addMember(Protocol.PEER.HOST, hostName);
     }
 
@@ -100,7 +100,7 @@
       const members = [...this.members.values()]
         .sort((a, b) => a.index - b.index)
         .map((m) => ({ index: m.index, name: m.name, slot: m.slot }));
-      return { started: false, members, highScore: highScore || 0 };
+      return { started: this.started, members, highScore: highScore || 0 };
     }
   }
 
@@ -144,9 +144,10 @@
       });
     }
     const unselected = state.members.filter((m) => m.slot === null).map((m) => m.name);
-    const canStart = unselected.length === 0;
+    const canStart = unselected.length === 0 && !state.started;
     let status;
-    if (!isHost) status = 'WAITING FOR HOST';
+    if (state.started) status = 'GAME IN PROGRESS';
+    else if (!isHost) status = 'WAITING FOR HOST';
     else status = canStart ? 'PRESS S TO START' : 'WAITING FOR PLAYERS';
     return { loading: false, isHost, rows, unselected, canStart, status };
   }

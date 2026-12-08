@@ -520,7 +520,7 @@ class TeamRules {
   onPlayerExiting(player: Player): void;        // 他のプレイヤー(観戦者を除く)を frozen にする
   onWin(): void;                                // over = true、全員 frozen(勝利演出中は操作不可・無敵)
   update(): void;                               // 観戦者の自動復活(playing・over でない・levelExiting でないとき)
-  // フェーズ2(F6)で追加: onPlayerLeave(player)(出口アニメーション中なら完了扱い、ゲームオーバー再判定)。deps.completeExit も同時に追加する
+  // ゲーム中のゲストの退出(段階3)は gauntlet.js の onGuestLeft で扱う(出口アニメーション中なら次のレベルへ進め、残りが全員観戦ならゲームオーバー)
 }
 ```
 
@@ -715,10 +715,10 @@ class Scoreboard {
 ```
 
 - **判定と DOM の分離**: 枠の状態・クラス・文言と通知の表示時間は `Coop.ScoreboardState`(Node.js でテスト可)が決め、`Scoreboard` は DOM に反映するだけにする。枠の要素はスロット番号で引く(未参加のスロットには `type` がないため `PLAYERS[slot].dom`)
-- **呼び出し**: `game.onstart` が `refreshSlots(players, 'local')` を呼び(最初のレベルの読み込み中は描画されないため、開始した時点で枠を切り替える)、以後は `game.draw` が毎フレーム `refreshSlots(players, 'local')` と `refreshLives(team.lives)` を呼ぶ(F6 でオンラインのときは `'online'`)。`PLAYER_JOIN` / `PLAYER_LEAVE` では、最後に渡された `mode` で `refreshSlots` を呼ぶ。`game.onfinish` が全員の離脱の後に `refreshSlots(players, 'menu')` と `clearNotice()` を呼ぶ
+- **呼び出し**: `game.onstart` が `refreshSlots(players, 'local')` を呼び(最初のレベルの読み込み中は描画されないため、開始した時点で枠を切り替える)、以後は `game.draw` が毎フレーム `refreshSlots(players, 'local')` と `refreshLives(team.lives)` を呼ぶ(オンラインのときは `'online'`。ゲストは `PlayerViewAdapter` のプレイヤーとスナップショットの残機を渡す)。`PLAYER_JOIN` / `PLAYER_LEAVE` では、最後に渡された `mode` で `refreshSlots` を呼ぶ。`game.onfinish` / `game.onbacktolobby`(`leaveGame`)が全員の離脱の後に `refreshSlots(players, 'menu')` と `clearNotice()` を呼ぶ
 - **表示の条件(CSS)**: `#lives` はゲーム中(starting / loading / playing / help / won / lost)に表示し、メニューでは `visibility: hidden` で隠す(高さは常に確保し、レベル移動で下の枠がずれないようにする)。`#notice` は loading と help の間は隠す(通知の残り時間が止まっているため、またヘルプの文と重ならないように)
 - **観戦中の体力低下表示**: 観戦中は体力が0だが危険ではないため、体力低下の点滅(`weak`)をしない
-- **フェーズ1の範囲**: `#notice`(「EXTRA LIFE!」)まで。`#overlay` と他の通知(参加・退出・通信不安定など)、「WAITING」の表示(`mode` に `'online'` を渡す)は F6 で接続する。残機増加の効果音は専用の音源がないため付けない
+- **フェーズ1の範囲**: `#notice`(「EXTRA LIFE!」)まで。`#overlay` と他の通知(参加・退出・通信不安定など)、「WAITING」の表示(`mode` に `'online'` を渡す)は段階3で接続済み、`#overlay` と参加・退出・通信不安定の通知は段階4。残機増加の効果音は専用の音源がないため付けない
 
 - **PlayerLike**: ゲストは `Player` を持たないため、`PlayerView` を `Player` と同じ読み取り用プロパティ・メソッド(`type`、`health`、`score`、`keys`、`potions`、`weak()` など)で包むアダプタ(`Coop.PlayerViewAdapter`)を作り、既存の `refreshPlayer` / `Render.player` に渡す。`Render.player` は発光の描画に `player.canvas` / `player.ctx` を使うため、アダプタはスロットごとに作業用のキャンバスを1つずつ持つ(ゲーム開始時に作り、使い回す)。アダプタは `document` に依存しないよう、キャンバスを作る関数をコンストラクタで受け取る(`gauntlet.js` は `Game.createCanvas` を渡し、テストでは偽物を渡す)
 - `src/client/index.html` の4つのスコアボード枠(`#warrior` `#valkyrie` `#wizard` `#elf`)を使う
@@ -764,6 +764,15 @@ class Scoreboard {
 - `createRoom(name)` → `{ code }`(失敗は `code` と文言を持つエラー。接続は閉じる)、`state()`、`canStart()`、`selectCharacter(slot)`(ホスト自身。`{ ok, reason? }`)、`close()`(`leave_room`)
 - ゲストの `select_character` は受けた順に判定し、本人に `select_result`、成功なら全ゲストに `lobby_state`。範囲外のスロット・種別の違うデータは無視する
 
+**段階3の実装**(ゲームの部分):
+- コールバックに `onInput(index, flags, seq)`(ゲーム中のゲストの INPUT。`gauntlet.js` が `InputManager.setRemote` に渡す)と `onPeerLeft(index)`(ゲーム中のゲストの退出)を追加
+- `startGame(nlevel)` → 参加するメンバー `[{ index, slot }]`(全員が選んでいなければ・ゲーム中なら `null`)。全ゲストに `game_start {nlevel, highScore}` を送り、`lobby_state.started` を true にする。ゲーム中に入ったゲストはロビーで `GAME IN PROGRESS` を見て次のゲームを待つ(途中参加は段階4)
+- `net(getSource, tile)` → `HostNet`(ポート `game.net`。`docs/architecture.md`)。`getSource()` はスナップショットの元(tick・nlevel・viewport・lives・players・entities・ackSeq と、勝敗の演出中かを表す `slow`)を返す
+- `endGame()`: `lobby_state.started` を false に戻す(ゲームの後、ホストが `backtolobby` したとき)
+- レベルの待ち合わせ(`HostNet.onLevelLoaded`): `level_load` を送り、`startGame` の時点のゲストのうち部屋に残っている全員の `level_ready`(`nlevel` が一致するもの)か15秒(`config.NET.LEVEL_READY_TIMEOUT_MS`)を待つ
+- INPUT はゲームに参加しているゲストからのものだけを受け付ける
+- `sendGameStartTo` / `sendLobbyState` / `addCue` / `sendSnapshotIfDue` は個別のメソッドにせず、`HostNet` と `onLobbyState` で行う
+
 **責務**:
 - 中継サーバーとの接続、部屋の作成
 - ゲストの参加・離脱をゲームの `joinPlayer` / `leavePlayer` に変換
@@ -801,6 +810,12 @@ class HostSession {
 - `joinRoom(code, name)` → `{ code, index }`(失敗は `code` と文言を持つエラー。接続は閉じる)、`lobbyState`(最後に受け取ったもの)、`selectCharacter(slot)`、`leave()`
 - ホスト(from 0)以外からの `relay`、形の違う `lobby_state` は捨てる
 
+**段階3の実装**(ゲームの部分):
+- コールバックに `onGameStart(nlevel, highScore)`、`onLevelLoad(nlevel)`(静的エンティティの表はセッションが持つ)、`onCue(cue, stale)`(補間の描画時刻が達した Cue。`stale` は描画時刻より15フレーム以上古いもの)を追加。`now()`(補間の時計)を注入できる
+- `sendLevelReady(nlevel)`、`sendInput(flags, force?)`(前回と同じなら送らない)、`interpolatedView(out)` → 描くものがあるか(`Coop.Interpolator`)、`statics()`(id → 見た目の表)
+- SNAPSHOT は `level_load` を受けたレベルのものだけを使う(`statics` を表に即座に適用し、補間のバッファに入れる)。形の違う `game_start` / `level_load` は捨てる
+- `GuestNet` は作らない: ゲストの `game.net` は `NullNet` のままで、`gauntlet.js` が `sendLevelReady` / `sendInput` / `interpolatedView` を直接呼ぶ
+
 **責務**:
 - 部屋への参加、キャラクター選択の送信
 - 自分の入力の送信(変化があったときのみ)
@@ -837,7 +852,8 @@ class GuestSession {
 - `Coop.LobbyView`(`lobby-view.js`、DOM): `showForm` / `formValues` / `setFormState` / `showLobby` / `flash` / `copy` / `showMessage` / `clear`。ボタンのクリックはコールバックで `gauntlet.js` に渡す
 - 状態遷移・キー操作・セッションの生成は `gauntlet.js`(`submitOnlineForm` / `createSession` / `refreshLobby` / `selectCharacter` / `leaveOnline` など)。`Coop.LobbyView` とセッションは初回使用時に作る
 - キャラクターの選び直しはできる(前に選んでいたものは空く)。選択を外す操作はない
-- 段階2では、ホストが START(S キー)を押すと「オンラインのゲーム開始は次の段階で対応します」を表示する(`game_start` 以降は段階3)
+- ホストが START(S キー)を押すと `HostSession.startGame` でゲームを始める(段階3)。`lobby_state.started` が true の間、ロビーの状態表示は `GAME IN PROGRESS` で、開始できない
+- ゲームの後は、演出(フェード)が終わったところで全員がロビーに戻る(`backtolobby`。部屋・メンバー・選択は維持)
 
 ### RelayConnection(新規・フェーズ2)
 
@@ -975,7 +991,7 @@ sequenceDiagram
 
 **開始の条件**: 参加者全員(ホストを含む)がキャラクターを選んでいること。満たさない間、ホストの「開始」ボタンは無効になる
 
-**開始レベル**: ホストのブラウザに保存されている前回の到達レベル(既存の `loadLevel()`、`gauntlet.js:553`)から始める。ローカルプレイと同じ
+**開始レベル**: ホストのブラウザに保存されている前回の到達レベル(既存の `loadLevel()`、`gauntlet.js:553`)から始める。ローカルプレイと同じ。ゲームオーバー(`onlose`)とクリア(`onwin`)では Dungeon One(`nlevel = 8`、`DUNGEON_ONE`)に戻す(練習用レベルでのゲームオーバーは戻さない。練習を飛ばさないため)
 
 **ゲーム開始後の途中参加(オンライン)**:
 1. ゲストが招待URLを開き、表示名を入力して `join_room`
@@ -1023,7 +1039,8 @@ sequenceDiagram
 - 部屋に接続しているゲスト全員(0〜3人。0人なら待たずに開始)の `level_ready` が揃う、または15秒経過するまで loading のまま待つ。待っている間に切断したゲストは待つ対象から外す
 - 15秒待っても揃わない場合は開始する。間に合わなかったゲストは、画像の読み込みが終わるまで読み込み中の表示を続ける
 - ゲストは、自分が読み込んだレベルと `nlevel` が一致しないスナップショットを捨てる
-- ホスト・ゲストとも、レベル開始時に次のレベルの画像を先読みする(待ち時間を短くする)
+- ホスト・ゲストとも、レベル開始時に次のレベルの画像を先読みする(待ち時間を短くする)(段階4。段階3では先読みしない)
+- ゲストは画像の読み込み中に `state: playing` の Cue を受けたら、読み込みが終わったところで `play` する
 
 ## 画面遷移図
 
@@ -1275,6 +1292,8 @@ while team.lives > 0 and 観戦中のプレイヤーがいる and 操作可能�
   - A にしかないものは描画しない。B にしかないものはそのまま描画する
 - **レベルの切り替え**: `nlevel` が変わったら補間用のバッファを捨てる
 - スプライト(sx, sy)は補間せず新しい方(B)の値を使う
+- 2つの間が30フレームを超える場合も補間しない(B の値を使う)
+- **実装**(`Coop.Interpolator`): 遅延は「基本6フレーム(受信間隔が6フレーム以上なら9)+ 直近20件の到着の揺らぎ(フレーム単位で四捨五入)の最大値(上限3)」。描画時刻は戻さず、最新を超えない。Cue は描画時刻がそのスナップショットの `tick` に達したときに渡し、リングバッファ(16件)から上書きされるものとレベルの切り替えで捨てるものは `stale` として渡す
 - 250ms以上新しいスナップショットが届かない場合は最後の状態で静止させ、2秒届かなければ「通信が不安定です」を表示する(ホストのタブが非表示の通知を受けている間は表示しない)
 - 補間は使い回しのバッファで行い、フレームごとに配列・オブジェクトを生成しない
 
@@ -1519,7 +1538,7 @@ while team.lives > 0 and 観戦中のプレイヤーがいる and 操作可能�
 5. 測定環境(回線の種類、PC、ブラウザ)を記録する
 
 **ゲームバランスの測定手順**:
-1. 各プレイの前に、開発者ツールで `localStorage['gauntlet.nlevel'] = 8`(Dungeon One)にする。新しいゲームは保存されたレベルから始まり(`gauntlet.js:367`)、`onplay` ごとに保存され(`:385`)、クリア時は8に戻る(`:392`)ため、前回のプレイの到達レベルを引き継がないようにする
+1. 各プレイの前に、開発者ツールで `localStorage['gauntlet.nlevel'] = 8`(Dungeon One)にする。新しいゲームは保存されたレベルから始まり(`gauntlet.js:367`)、`onplay` ごとに保存され(`:385`)、ゲームオーバー・クリア時は8に戻る(`onlose` / `onwin`)ため、前回のプレイの到達レベルを引き継がないようにする
 2. `?balance=1` を付けて開く(新規のデバッグフラグ。既存の `DEBUG` に `BALANCE: Game.qsBool("balance")` を追加。`Game.qsBool` は `名前=値` の形しか読まないため、`=1` が必要。一覧は `docs/architecture.md` の「デバッグフラグ」)。`?level=` は1人用の自動開始のため使わない
 3. メニューで 1 キーを押して1人目を開始し、残りの3人は P2 キーボードの F とゲームパッドの Start で途中参加する(Dungeon One の開始直後)
 4. `?balance=1` 有効時、次の時点で1行ずつコンソールに出力する: レベル開始(レベル番号・チーム残機・各プレイヤーのスコア)、プレイヤーの死亡(スロット・残機)、残機増加(残機)、自動復活(スロット・残機)、ゲームオーバー(レベル番号)

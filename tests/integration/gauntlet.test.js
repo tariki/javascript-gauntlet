@@ -427,6 +427,20 @@ describe('gauntlet.js(1人プレイの回帰)', () => {
     assert.equal(p1.visible(), false);
   });
 
+  it('ゲームオーバーでは保存したレベルを Dungeon One(nlevel 8)に戻す。練習用レベルではそのレベルのまま', () => {
+    const { game } = startGame({ search: '?lives=0' });   // (Dungeon Two から開始)
+    assert.equal(game.storage['gauntlet.nlevel'], 9);
+    game.team.players[0].hurt(10000, game.team.players[0], true);
+    assert.equal(game.current, 'lost');
+    assert.equal(game.storage['gauntlet.nlevel'], 8);
+
+    const training = startGame({ search: '?lives=0', nlevel: 3 });
+    training.game.resume();   // (練習用レベルは最初にヘルプが出る)
+    training.game.team.players[0].hurt(10000, training.game.team.players[0], true);
+    assert.equal(training.game.current, 'lost');
+    assert.equal(training.game.storage['gauntlet.nlevel'], 3, '練習を飛ばさない');
+  });
+
   it('ゲームオーバーの後にメニューへ戻ると全員が離脱する', () => {
     const { game } = startGame({ search: '?players=2&lives=0' });
     for (const p of game.team.players) {
