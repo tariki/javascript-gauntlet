@@ -41,7 +41,8 @@ javascript-gauntlet/
 ├── eslint.config.js               # [新規] ESLint 設定
 ├── .gitignore                     # [新規]
 ├── CLAUDE.md
-├── README.md
+├── README.md                      # 英語(README.ja.md と相互リンク)
+├── README.ja.md                   # [新規] 日本語版
 └── LICENSE
 ```
 
@@ -69,7 +70,7 @@ javascript-gauntlet/
 | ファイル | 層 | Node.jsでテスト可 | 内容 |
 |---|---|---|---|
 | `config.js` | 設定 | ○ | 定数(チーム残機・無敵時間・送信間隔など。`FPS` / `TILE` / `VIEWPORT` の複製を含む) |
-| `relay-url.js` | 設定 | ×(テストしない) | 中継サーバーの接続先URL(本番配信時はこのファイルだけを書き換える。`src/server/` からは読み込まない)。`?relay=` による上書き(localhost のときだけ)のため `location` に依存する。ブラウザ専用としてテストせず、カバレッジの集計からも除く |
+| `relay-url.js` | 設定 | ○ | 中継サーバーの接続先URL(本番配信時はこのファイルの `DEFAULT_URL` だけを書き換える。`src/server/` からは読み込まない)。`relayUrl(location)` が `?relay=` による上書き(localhost のときだけ)と、LAN の IP アドレスで開いたときにページと同じホストへつなぐ規則を持つ |
 | `protocol.js` | Protocol | ○ | `PROTOCOL_VERSION`、メッセージ種別、エラーコード(`ERROR`)、サウンド番号表(`SOUND`)と FX 番号表(`FX`)、INPUT/SNAPSHOT のエンコード/デコード、部屋コード形式、表示名の正規化。INPUT は `encodeInput` / `decodeInput`、SNAPSHOT は `writeHeader` / `writePlayer` / `writeEntity` / `writeStatic` / `writeCue` と `readSnapshot`(使い回しの読み込み先 `createSnapshot()` に読む) |
 | `lobby.js` | ロジック | ○ | `Coop.Lobby`: ロビーの判定(`LobbyRoom`: メンバー・キャラクター選択の重複判定・開始条件・`lobby_state` の生成)、ゲストが受け取る `lobby_state` の検査、ロビー画面の表示用データ(`view`)、招待URL・`?room=`・部屋コードの形式の文言、クライアント側の文言(`MESSAGE`)
 | `relay-connection.js` | ネットワーク | ○ | `Coop.RelayConnection`: 中継サーバーとの WebSocket 接続(JSON とバイナリの送受信、要求と応答の対応付け、10秒ごとの ping、30秒受信がなければ切断扱い)。WebSocket のコンストラクタとタイマーを注入してテストする |
@@ -194,6 +195,7 @@ javascript-gauntlet/
 | ファイル | 内容 |
 |---|---|
 | `relay.js` | エントリーポイント。`createRelayServer(options)` を export する(options は環境変数と同名の設定の上書き。テストで上限を緩めたり `LATENCY_MS` を指定したりするため)。直接実行したとき(`require.main === module`)だけ、環境変数から設定を読んで起動する。HTTP/WebSocket サーバーの起動、Origin 検査、接続元 IP の決定(`TRUSTED_PROXY_HOPS`)、接続数の上限、`/healthz`、ping による死活確認、SIGTERM での終了 |
+| `network.js` | この PC の外部に向いた IPv4 アドレス(`lanAddresses`)。中継サーバーと開発サーバー(`scripts/dev-server.js`)の起動時の表示で、LAN の他の PC から使う URL を示す。Node.js の標準モジュールにも依存しない |
 | `settings.js` | 環境変数を読んで設定オブジェクトにする(既定値・型変換・`NODE_ENV=production` での `LATENCY_MS` の無効化)。`relay.js` が300行を超えないよう分ける |
 | `room-manager.js` | `RoomManager`: 部屋の作成・参加・退出・破棄、ピア番号の割り当て、`ROOM_IDLE_MINUTES` による自動終了 |
 | `message-router.js` | JSON 制御メッセージの検証と処理、バイナリフレームの宛先・種別・長さの検査と中継(ゲストの宛先はホストに固定)、`LATENCY_MS` による人工遅延 |
@@ -235,6 +237,8 @@ tests/
 │   │   └── state-machine.test.js  # 例外: gauntlet.js の cfg.state.events の遷移を検査(機能設計書のテスト戦略)
 │   ├── server/                # src/server/ のファイルに対応
 │   │   ├── settings.test.js
+│   │   ├── network.test.js
+│   │   ├── relay.test.js      # 起動時の表示(startupLines)。中継の動きは integration/relay.test.js
 │   │   ├── room-manager.test.js
 │   │   ├── message-router.test.js
 │   │   └── rate-limiter.test.js
@@ -255,7 +259,7 @@ tests/
 - ユニットテスト: `[テスト対象ファイル名].test.js`(例: `src/client/js/coop/team-rules.js` → `tests/unit/coop/team-rules.test.js`)
 - 統合テスト: `[機能].test.js`
 - 例外: `index-html.test.js`(`index.html` の検査)と `state-machine.test.js`(状態遷移の定義の検査)は対応するファイル名を持たない。`integration/gauntlet.test.js` はゲーム本体(`gauntlet.js`)の統合テストで、`gauntlet.js` にテストを書かない原則の例外である(`docs/architecture.md` の「既存コードの扱い」)。`docs/architecture.md` の「プロトコルのバージョン」が挙げる `?v=` の検査は `index-html.test.js` で行う
-- ブラウザ専用のファイル(×)と `relay-url.js` はテストせず、カバレッジの集計からも除く(`docs/architecture.md` のテスト戦略。除外リストは本書の表の × と同じにする)
+- ブラウザ専用のファイル(×)はテストせず、カバレッジの集計からも除く(`docs/architecture.md` のテスト戦略。除外リストは本書の表の × と同じにする)
 - E2Eテストは手動のため、ディレクトリを作らない(手順は `docs/functional-design.md` のテスト戦略)
 
 ### scripts/(開発用スクリプト)
@@ -263,7 +267,7 @@ tests/
 | ファイル | 内容 |
 |---|---|
 | `build-assets.js` | `src/client/js/game/*.js` → `src/client/js/game.js`、`src/client/js/game/vendor/*.js` → `src/client/js/vendor.js` を、旧 `Rakefile` と同じ順序で結合する |
-| `dev-server.js` | ゲームの開発サーバー(`npm run dev`)。`src/client/` を配信し、すべての応答に `Cache-Control: no-store` を付ける。`src/client/` の外のファイルは返さない。Node.js の標準モジュールだけで動く。本番配信には使わない |
+| `dev-server.js` | ゲームの開発サーバー(`npm run dev`)。`src/client/` を配信し、すべての応答に `Cache-Control: no-store` を付ける。`src/client/` の外のファイルは返さない。Node.js の標準モジュールと `src/server/network.js`(起動時に LAN の URL を表示する)だけで動く。本番配信には使わない |
 
 - 結合の対象と順序はスクリプト内に配列で持つ。旧 `Rakefile` に定義されていた順序は以下(Git の履歴でも確認できる):
   - `vendor.js`: stats.js → sizzle.js → animator.js → audio-fx.js → state-machine.js
@@ -374,6 +378,7 @@ config.js / protocol.js  ←── src/server/ からも参照
 - ゲーム層 → ネットワーク層の内部実装(❌。ゲーム層は「モード」(local/host/guest)を知ってよいが、送信処理は直接呼ばない)。例外はポート `game.net` と、その既定値 `Coop.NullNet` の参照(依存性逆転のための接続口。`docs/architecture.md`)
 - `js/game/`(汎用エンジン)→ `Coop`(❌)
 - `src/server/` → `src/client/js/coop/` の protocol.js・config.js 以外(❌)
+- `scripts/` → `src/server/` の network.js 以外(❌。開発サーバーは中継サーバーの `ws` に依存しない)
 - `src/client/` → `src/client/` の外(❌。配信されない)
 
 ### 循環依存の禁止

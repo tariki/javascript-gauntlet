@@ -12,7 +12,9 @@
 
 const fs = require('fs');
 const http = require('http');
+const os = require('os');
 const path = require('path');
+const { lanAddresses } = require('../src/server/network.js');
 
 const DEFAULT_ROOT = path.resolve(__dirname, '../src/client');
 const DEFAULT_PORT = 8000;
@@ -108,6 +110,21 @@ function parsePort(args) {
   return Number.isInteger(port) && port >= 0 && port <= 65535 ? port : null;
 }
 
+/**
+ * 起動時に出す行(README の「Playing on a local network」で読む)。
+ * @param {number} port - 待ち受けているポート
+ * @param {string} root - 配信しているフォルダ(表示用の相対パス)
+ * @param {object} interfaces - os.networkInterfaces() の結果
+ * @returns {string[]}
+ */
+function startupLines(port, root, interfaces) {
+  const urls = [`http://localhost:${port}/ (this PC)`].concat(lanAddresses(interfaces).map((address) => `http://${address}:${port}/ (network)`));
+  return [
+    `serving ${root} on port ${port} (all network interfaces, no cache)`,
+    `open ${urls.join(', ')}`,
+  ];
+}
+
 function main(args) {
   const port = parsePort(args);
   if (port === null) {
@@ -120,7 +137,7 @@ function main(args) {
     process.exitCode = 1;
   });
   server.listen(port, () => {
-    console.log(`Serving ${path.relative(process.cwd(), DEFAULT_ROOT) || '.'} at http://localhost:${port}/ (no cache)`);
+    startupLines(port, path.relative(process.cwd(), DEFAULT_ROOT) || '.', os.networkInterfaces()).forEach((line) => console.log(line));
   });
   return 0;
 }
@@ -130,4 +147,4 @@ if (require.main === module) {
   if (code !== 0) process.exitCode = code;
 }
 
-module.exports = { CONTENT_TYPES, DEFAULT_PORT, resolvePath, createServer, parsePort, main };
+module.exports = { CONTENT_TYPES, DEFAULT_PORT, resolvePath, createServer, parsePort, startupLines, main };

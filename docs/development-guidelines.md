@@ -500,7 +500,7 @@ npm run lint
 | スクリプト | 内容 |
 |---|---|
 | `npm test` | `node --test "tests/**/*.test.js"` |
-| `npm run test:coverage` | `node --test --experimental-test-coverage --test-coverage-lines=80 --test-coverage-include="src/client/js/coop/**" --test-coverage-include="src/server/**" --test-coverage-exclude="tests/**" --test-coverage-exclude="src/client/js/coop/{input-manager,host-session,guest-session,lobby-view,relay-url}.js" "tests/**/*.test.js"`(行カバレッジが80%未満なら失敗する。`docs/architecture.md` のテスト戦略) |
+| `npm run test:coverage` | `node --test --experimental-test-coverage --test-coverage-lines=80 --test-coverage-include="src/client/js/coop/**" --test-coverage-include="src/server/**" --test-coverage-exclude="tests/**" --test-coverage-exclude="src/client/js/coop/{input-manager,host-session,guest-session,lobby-view}.js" "tests/**/*.test.js"`(行カバレッジが80%未満なら失敗する。`docs/architecture.md` のテスト戦略) |
 | `npm run lint` | `eslint .`(対象と対象外は `eslint.config.js` の `ignores` で決める。`eslint.config.js` 自身も検査する) |
 | `npm run dev` | `node scripts/dev-server.js`(ゲームの開発サーバー。`src/client/` をポート 8000 で配信し、すべての応答に `Cache-Control: no-store` を付ける。`--port N` でポートを変えられる) |
 | `npm start` / `npm run relay` | `node src/server/relay.js` |

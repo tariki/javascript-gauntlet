@@ -8,11 +8,13 @@
  */
 const http = require('http');
 const crypto = require('crypto');
+const os = require('os');
 const { WebSocketServer, WebSocket } = require('ws');
 const { loadSettings } = require('./settings.js');
 const { TokenBucket, IpLimits, clientIp } = require('./rate-limiter.js');
 const { RoomManager } = require('./room-manager.js');
 const { MessageRouter } = require('./message-router.js');
+const { lanAddresses } = require('./network.js');
 
 /**
  * @param {object} [options] - 環境変数と同名の設定の上書き(settings.js)。ほかに:
@@ -204,6 +206,24 @@ function byteLength(data) {
   return data.byteLength;
 }
 
+/**
+ * 起動時に出す行(README の「Playing on a local network」で読む)。
+ * @param {number} port - 待ち受けているポート
+ * @param {{ALLOWED_ORIGINS: string[], LATENCY_MS: number}} settings
+ * @param {object} interfaces - os.networkInterfaces() の結果
+ * @returns {string[]}
+ */
+function startupLines(port, settings, interfaces) {
+  const urls = [`ws://localhost:${port}/ws (this PC)`].concat(lanAddresses(interfaces).map((address) => `ws://${address}:${port}/ws (network)`));
+  const lines = [
+    `relay server listening on port ${port} (all network interfaces)`,
+    `connect at ${urls.join(', ')}`,
+    `pages allowed to connect (ALLOWED_ORIGINS): ${settings.ALLOWED_ORIGINS.join(', ') || '(none)'}`,
+  ];
+  if (settings.LATENCY_MS) lines.push(`added latency (LATENCY_MS): ${settings.LATENCY_MS}ms each way`);
+  return lines;
+}
+
 /** WebSocket のハンドシェイクを HTTP のエラーで拒否する */
 function reject(socket, status) {
   socket.once('finish', () => socket.destroy());
@@ -216,8 +236,7 @@ if (require.main === module) {
   const relay = createRelayServer();
   const log = (line) => console.log(`${new Date().toISOString()} ${line}`);
   relay.listen().then((port) => {
-    const s = relay.settings;
-    log(`relay listening on ws://localhost:${port}/ws (origins: ${s.ALLOWED_ORIGINS.join(',')}${s.LATENCY_MS ? `, latency: ${s.LATENCY_MS}ms` : ''})`);
+    startupLines(port, relay.settings, os.networkInterfaces()).forEach(log);
   }, (err) => {
     console.error(`cannot listen on port ${relay.settings.PORT}: ${err.message}`);
     process.exit(1);
@@ -234,4 +253,4 @@ if (require.main === module) {
 }
 /* node:coverage enable */
 
-module.exports = { createRelayServer };
+module.exports = { createRelayServer, startupLines };
