@@ -1,6 +1,6 @@
 {
   "name": "javascript-gauntlet",
-  "version": "0.0.0",
+  "version": "2.0.0",
   "private": true,
   "description": "Gauntlet-style dungeon game with 4-player co-op (development and relay server tooling)",
   "license": "MIT",

@@ -9,7 +9,8 @@ HTML5 で作られた、ガントレット風のゲームです。
  * [ブログ記事](https://jakesgordon.com/writing/javascript-gauntlet/)を読む(英語)
  * [ソースコード](https://github.com/jakesgordon/javascript-gauntlet)を見る(原作)
 
->> 注: このフォークでは、ローカルの複数人プレイ(1台の PC で最大4人)とオンライン協力プレイ(下記)を追加しています
+>> 注: このフォークでは、ローカルの複数人プレイ(1台の PC で最大4人)とオンライン協力プレイ(下記)を追加しています。
+>> 変更点は [CHANGELOG.ja.md](CHANGELOG.ja.md) を見てください。
 
 対応ブラウザ
 ============

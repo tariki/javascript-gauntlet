@@ -9,7 +9,8 @@ An HTML5 Gauntlet-style Game
  * read a [blog article](https://jakesgordon.com/writing/javascript-gauntlet/)
  * view the [source](https://github.com/jakesgordon/javascript-gauntlet) (the original)
 
->> NOTE: this fork adds local multiplayer (up to 4 players on one PC) and online co-op (see below)
+>> NOTE: this fork adds local multiplayer (up to 4 players on one PC) and online co-op (see below).
+>> See [CHANGELOG.md](CHANGELOG.md) for the changes.
 
 SUPPORTED BROWSERS
 ==================
