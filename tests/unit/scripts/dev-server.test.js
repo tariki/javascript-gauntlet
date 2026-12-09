@@ -5,7 +5,7 @@ const fs = require('fs');
 const http = require('http');
 const os = require('os');
 const path = require('path');
-const { resolvePath, createServer, parsePort } = require('../../../scripts/dev-server.js');
+const { resolvePath, createServer, parsePort, startupLines } = require('../../../scripts/dev-server.js');
 
 describe('scripts/dev-server.js', () => {
   describe('resolvePath', () => {
@@ -115,5 +115,22 @@ describe('scripts/dev-server.js', () => {
       assert.equal(post.status, 405);
       assert.equal(post.headers.get('allow'), 'GET, HEAD');
     });
+  });
+});
+
+describe('startupLines(起動時の表示)', () => {
+  it('ポート・フォルダと、この PC と LAN から開く URL を出す', () => {
+    const interfaces = {
+      lo: [{ address: '127.0.0.1', family: 'IPv4', internal: true }],
+      en0: [{ address: '192.168.1.10', family: 'IPv4', internal: false }],
+    };
+    assert.deepEqual(startupLines(8000, 'src/client', interfaces), [
+      'serving src/client on port 8000 (all network interfaces, no cache)',
+      'open http://localhost:8000/ (this PC), http://192.168.1.10:8000/ (network)',
+    ]);
+  });
+
+  it('LAN のアドレスがなければ localhost だけ', () => {
+    assert.equal(startupLines(9000, '.', {})[1], 'open http://localhost:9000/ (this PC)');
   });
 });

@@ -447,6 +447,9 @@ module.exports = [
 | 中継サーバー | `npm run relay`(`ws://localhost:8787/ws`) | WebSocket に対応した PaaS(選定基準は下表)。`npm start` で起動する |
 
 - **中継サーバーの接続先**: `src/client/js/coop/relay-url.js` に既定値(開発: `ws://localhost:8787/ws`)を書き、本番配信時はこのファイルだけを書き換える(中継サーバーが読み込む `config.js` / `protocol.js` とは分ける)
+- **ローカルネットワーク(LAN)で遊ぶ**: 既定値が localhost のままで、ページを localhost 以外のホスト(LAN の IP アドレスなど)から開いたときは、既定値のホスト名だけをページのホスト名に替えてつなぐ(ページを配ったホストにだけつなぐため、下の `?relay=` の制限とは衝突しない)。サーバー役の PC で `npm run dev` と `ALLOWED_ORIGINS=http://<IP>:8000 npm run relay` を動かし、全員が `http://<IP>:8000/` で開く(手順は README の「Playing on a local network」)
+  - devcontainer のポート転送はホストの localhost にしか開かないため、LAN で遊ぶときはサーバー役の PC で直接 Node.js を動かす
+  - `http://<IP>` は安全なコンテキストではないため、クリップボードが使えない(招待URLを手でコピーする表示になる)。ブラウザによってはゲームパッドも使えない
 - **デバッグ用の上書き**: クエリ `?relay=<url>` は、ページが `localhost` で開かれているときだけ受け付ける(悪意のある招待URLで、部屋コードと表示名を第三者のサーバーへ送らせないため)。クエリの読み取りには `URLSearchParams` を使う(既存の `Game.qsValue` は英数字のみを想定しており URL や部分一致に向かない)
 
 **中継サーバーのホスティング先の選定基準**(フェーズ2の実装開始時に、この基準で候補を比較して決める):
@@ -584,8 +587,8 @@ module.exports = [
 
 - **フレームワーク**: `node:test` + `node:assert/strict`
 - **対象**: `src/client/js/coop/` のロジック層・Protocol・Interpolator、`src/server/` の部屋管理
-- **カバレッジ目標**: Node.js でテストできるファイル(`docs/repository-structure.md` の「Node.jsでテスト可」が ○ のもの)と `src/server/` で、行カバレッジ 80% 以上。ブラウザ専用のファイル(`input-manager.js`、`host-session.js`、`guest-session.js`、`lobby-view.js`)と、`location` に依存する `relay-url.js` は集計から除く
-- **カバレッジの実行**: `node --test --experimental-test-coverage --test-coverage-lines=80 --test-coverage-include="src/client/js/coop/**" --test-coverage-include="src/server/**" --test-coverage-exclude="tests/**" --test-coverage-exclude="src/client/js/coop/{input-manager,host-session,guest-session,lobby-view,relay-url}.js" "tests/**/*.test.js"`(`npm run test:coverage`。80% を下回ると失敗する)
+- **カバレッジ目標**: Node.js でテストできるファイル(`docs/repository-structure.md` の「Node.jsでテスト可」が ○ のもの)と `src/server/` で、行カバレッジ 80% 以上。ブラウザ専用のファイル(`input-manager.js`、`host-session.js`、`guest-session.js`、`lobby-view.js`)は集計から除く
+- **カバレッジの実行**: `node --test --experimental-test-coverage --test-coverage-lines=80 --test-coverage-include="src/client/js/coop/**" --test-coverage-include="src/server/**" --test-coverage-exclude="tests/**" --test-coverage-exclude="src/client/js/coop/{input-manager,host-session,guest-session,lobby-view}.js" "tests/**/*.test.js"`(`npm run test:coverage`。80% を下回ると失敗する)
   - 80% は対象ファイル全体の集計値で判定する(ファイル単位ではない)。テストから一度も読み込まれないファイルは、`--test-coverage-include` に一致しても集計に入らない(Node.js v26 で確認)。そのため、「Node.jsでテスト可」が ○ のファイルには必ず対応するテストファイルを置く(開発ガイドラインの「新しいモジュールを追加するとき」。レビューで確認する)
   - 除外パターンの波括弧(`{...}`)は Node.js の glob で解釈される(Node.js v26 で確認済み)。集計対象のファイルが0件のときは成功扱いになる
 - **実行**: `npm test`(`node --test "tests/**/*.test.js"`。ディレクトリ指定ではなくグロブで指定する)
