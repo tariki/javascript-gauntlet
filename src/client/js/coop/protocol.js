@@ -36,12 +36,12 @@
 
   /** エラーコードごとのユーザーへの表示(機能設計書のエラー表) */
   const ERROR_TEXT = Object.freeze({
-    ROOM_NOT_FOUND: '部屋が見つかりません。コードを確認してください',
-    ROOM_FULL: 'この部屋は満員です(4/4)',
-    ROOM_LIMIT: 'サーバーが混み合っています。時間をおいて再度お試しください',
-    VERSION_MISMATCH: 'ゲームのバージョンが異なります。ページを再読み込みしてください',
-    INVALID_MESSAGE: '通信エラーが発生しました',
-    RATE_LIMITED: '通信エラーが発生しました',
+    ROOM_NOT_FOUND: 'Room not found. Please check the code',
+    ROOM_FULL: 'This room is full (4/4)',
+    ROOM_LIMIT: 'The server is busy. Please try again later',
+    VERSION_MISMATCH: 'The game version is different. Please reload the page',
+    INVALID_MESSAGE: 'A communication error occurred',
+    RATE_LIMITED: 'A communication error occurred',
   });
 
   /** 部屋コード: 紛らわしい 0/O/1/I/L を除く31文字から6文字 */

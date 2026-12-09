@@ -225,18 +225,18 @@ function handleText(peer, raw) {
 
 // クライアント: ユーザー向け表示はコードから定型文に変換する
 const MESSAGES = {
-  ROOM_NOT_FOUND: '部屋が見つかりません。コードを確認してください',
-  ROOM_FULL: 'この部屋は満員です(4/4)',
-  ROOM_LIMIT: 'サーバーが混み合っています。時間をおいて再度お試しください',
-  VERSION_MISMATCH: 'ゲームのバージョンが異なります。ページを再読み込みしてください',
-  INVALID_MESSAGE: '通信エラーが発生しました',
-  RATE_LIMITED: '通信エラーが発生しました',
+  ROOM_NOT_FOUND: 'Room not found. Please check the code',
+  ROOM_FULL: 'This room is full (4/4)',
+  ROOM_LIMIT: 'The server is busy. Please try again later',
+  VERSION_MISMATCH: 'The game version is different. Please reload the page',
+  INVALID_MESSAGE: 'A communication error occurred',
+  RATE_LIMITED: 'A communication error occurred',
 };
 ```
 
 - 表示文言の正は `docs/functional-design.md` のエラー表。上の例と食い違ったらエラー表に合わせる
 - 接続数の上限による拒否(HTTP 503)はエラーコードを持たない。WebSocket が開く前に閉じた場合は `ROOM_LIMIT` と同じ「サーバーが混み合っています。…」を表示する
-- 一覧にないコードを受け取ったら「通信エラーが発生しました」を表示し、コードは `console.error` に出す
+- 一覧にないコードを受け取ったら「A communication error occurred」を表示し、コードは `console.error` に出す
 
 ### セキュリティ規約
 

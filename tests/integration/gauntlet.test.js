@@ -929,3 +929,92 @@ describe('gauntlet.js(スコアボード)', () => {
     assert.equal(game.scoreboard.high.active, false);
   });
 });
+
+describe('gauntlet.js(次のレベルの画像の先読み)', () => {
+  it('レベル開始時に次のレベルの画像を読み込み、読み込み中に次のレベルへ進んだら完了を待つ', () => {
+    const env = startGame({ menu: true });
+    const { game, sandbox } = env;
+    const levels = game.cfg.levels;
+    const nlevel = game.loadLevel();
+    const next = levels[nlevel + 1];
+    const created = [];
+    const realCreate = sandbox.Game.createImage;
+    sandbox.Game.createImage = (url, options) => { const image = { url, options, width: 30, height: 30 }; created.push(image); return image; };
+    delete next.source;
+    game.cfg.keys[0].action.call(game);   // (1 キー: 開始)
+    assert.equal(game.current, 'playing');
+    assert.equal(created.length, 1, '次のレベルを1回だけ読み込む');
+    assert.ok(created[0].url.startsWith(next.url));
+    assert.equal(next.source, undefined, '読み込みが終わるまで source にしない');
+    game.nextLevel();
+    assert.equal(game.current, 'loading', '先読みの完了を待つ');
+    assert.equal(created.length, 1, '同じ画像をもう一度読まない');
+    created[0].options.onload();
+    assert.equal(next.source, created[0]);
+    assert.equal(game.current, 'playing');
+    assert.equal(game.map.nlevel, nlevel + 1);
+    sandbox.Game.createImage = realCreate;
+  });
+
+  it('先読みに失敗しても、次のレベルの読み込みでもう一度読む', () => {
+    const { game, sandbox } = startGame({ menu: true });
+    const next = game.cfg.levels[game.loadLevel() + 1];
+    const created = [];
+    const timers = [];
+    sandbox.Game.createImage = (url, options) => { const image = { url, options, width: 30, height: 30 }; created.push(image); return image; };
+    sandbox.setTimeout = (fn) => timers.push(fn);
+    delete next.source;
+    game.cfg.keys[0].action.call(game);
+    created[0].onerror();   // (先読みの失敗)
+    assert.equal(next.waiting, null);
+    game.nextLevel();
+    assert.equal(created.length, 2, 'もう一度読む');
+    created[1].onerror();   // (本読み込みも失敗: 1秒後にやり直す)
+    timers.shift()();
+    assert.equal(created.length, 3);
+    created[2].options.onload();
+    assert.equal(game.current, 'playing');
+    assert.equal(game.map.nlevel, game.loadLevel());
+  });
+
+  it('最後のレベルでは先読みしない', () => {
+    const { game, sandbox } = startGame({ nlevel: 17, menu: true });
+    let calls = 0;
+    sandbox.Game.createImage = () => { calls++; return {}; };
+    game.cfg.keys[0].action.call(game);
+    assert.equal(game.map.nlevel, game.cfg.levels.length - 1);
+    assert.equal(calls, 0);
+  });
+});
+
+describe('Game.Runner の onstats(?perf=1 の計測の置き場所)', () => {
+  it('rAF ごとの update 回数を数え、updateStats の後に game.onstats(update時間, draw時間, update回数) を呼ぶ', () => {
+    const { sandbox } = startGame({ menu: true });
+    const Runner = sandbox.Game.Runner.prototype;
+    const calls = [];
+    const runner = { cfg: { stats: false }, dstep: 1 / 60, frame: 0, game: { update() {}, onstats: (...args) => calls.push(args) } };
+    const rest = Runner.update.call(runner, 2.5 / 60);
+    assert.equal(runner.updates, 2);
+    assert.ok(Math.abs(rest - 0.5 / 60) < 1e-9);
+    Runner.updateStats.call(runner, 3, 4);
+    assert.deepEqual(calls, [[3, 4, 2]]);
+    Runner.update.call(runner, 0.1 / 60);
+    Runner.updateStats.call(runner, 0, 1);
+    assert.deepEqual(calls[1], [0, 1, 0], 'update のない rAF も数える');
+    delete runner.game.onstats;
+    Runner.updateStats.call(runner, 0, 1);   // (onstats のないゲームでは何もしない)
+  });
+
+  it('?perf=1 のときだけ集計する', () => {
+    const plain = startGame({});
+    assert.equal(plain.game.perf, null);
+    plain.game.onstats(1, 1, 1);   // (例外にならない)
+    const { game } = startGame({ search: '?perf=1' });
+    assert.ok(game.perf);
+    game.onstats(2, 1, 1);
+    game.onstats(4, 1, 2);
+    assert.equal(game.perf.frames.count, 2);
+    assert.equal(game.perf.updates, 3);
+  });
+});
+

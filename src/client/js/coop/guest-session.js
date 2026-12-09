@@ -1,18 +1,19 @@
 /**
  * Coop.GuestSession: ゲストの中継サーバーとの通信(docs/functional-design.md の GuestSession・UC4)。
  * ロビー: 部屋への参加、キャラクター選択の送信、lobby_state / select_result の受信。
- * ゲーム: game_start / level_load の受信、level_ready・INPUT の送信、SNAPSHOT の受信(動かないエンティティの表と補間)(PRD F6)。
+ * ゲーム: game_start / level_load の受信、level_ready・INPUT の送信、SNAPSHOT の受信(動かないエンティティの表と補間)(PRD F6)、
+ * ホストのタブの表示/非表示(host_visibility)と、スナップショットの途絶(「通信が不安定です」)。
  * 依存(RelayConnection・Lobby・WebSocket)は注入できる。Node.js では本物の中継サーバーで統合テストする。
  */
 (function(root, factory) {
   'use strict';
   if (typeof module !== 'undefined' && module.exports)
     module.exports = factory(require('./protocol.js'), require('./lobby.js'), require('./relay-connection.js'),
-      require('./interpolator.js'));
+      require('./interpolator.js'), require('./overlay.js'), require('./config.js'));
   else
     (root.Coop = root.Coop || {}).GuestSession = factory(root.Coop.Protocol, root.Coop.Lobby, root.Coop.RelayConnection,
-      root.Coop.Interpolator);
-})(this, function(Protocol, Lobby, RelayConnection, Interpolator) {
+      root.Coop.Interpolator, root.Coop.Overlay, root.Coop.config);
+})(this, function(Protocol, Lobby, RelayConnection, Interpolator, Overlay, config) {
   'use strict';
 
   const MAX_STATIC_ID = 0xFFFF;
@@ -53,6 +54,10 @@
       this.inputFlags = null;      // 最後に送った INPUT
       this.inputSeq = 0;
       this.inGame = false;         // game_start を受けてから、ゲームの後の lobby_state まで
+      this.lastSnapshotAt = null;  // 最後にスナップショット(なければ level_load)を受けた時刻(通信不安定の判定。ゲーム外は null)
+      this.hostHidden = false;     // ホストのタブが非表示(host_visibility)
+      this.perf = options.perf || null;   // ?perf=1 の集計(Coop.Perf)。なければ測らない
+      this.lastPerfPing = null;
       this.inputFrame = new Uint8Array(1 + Protocol.INPUT_LENGTH);
     }
 
@@ -108,6 +113,7 @@
       if (flags === this.inputFlags && !force) return;
       this.inputFlags = flags;
       this.inputSeq = (this.inputSeq + 1) & 0xFF;
+      if (this.perf) this.perf.inputSent(this.inputSeq);
       this.inputFrame[0] = Protocol.PEER.HOST;
       this.inputFrame.set(Protocol.encodeInput(flags, this.inputSeq), 1);
       this.conn.sendBinary(this.inputFrame);
@@ -141,7 +147,22 @@
           item.sx = s.sx; item.sy = s.sy; item.x = s.x; item.y = s.y; item.w = s.w; item.h = s.h;
         }
       }
-      this.interpolator.commit(this.now());
+      this.lastSnapshotAt = this.now();
+      this.interpolator.commit(this.lastSnapshotAt);
+    }
+
+    /** ?perf=1: ゲーム中に config.NET.PERF_PING_INTERVAL_MS ごとに perf_ping を送る(ホストまでの往復遅延。毎フレーム呼んでよい) */
+    perfPing() {
+      if (!this.perf || !this.inGame || this.closed) return;
+      const now = this.now();
+      if (this.lastPerfPing !== null && now - this.lastPerfPing < config.NET.PERF_PING_INTERVAL_MS) return;
+      this.lastPerfPing = now;
+      this.conn.send({ type: 'relay', data: { type: 'perf_ping', t: now } });
+    }
+
+    /** @returns {boolean} ゲーム中に、スナップショットが config.NET.UNSTABLE_MS 以上届いていない(「通信が不安定です」) */
+    stalled() {
+      return Overlay.stalled(this.lastSnapshotAt, this.now());
     }
 
     onGameStart(data) {
@@ -164,6 +185,7 @@
           anim: s.anim ? { frames: s.anim.frames, fpf: s.anim.fpf } : undefined };
       }
       this.nlevel = data.nlevel;
+      this.lastSnapshotAt = this.now();   // (ホストはゲストの読み込みを待つ間も送らないため、ここから数える)
       if (this.options.onLevelLoad) this.options.onLevelLoad(data.nlevel);
     }
 
@@ -176,6 +198,8 @@
         if (!data.started) {   // ゲームの後: 次の game_start まで level_load・スナップショットを使わない
           this.inGame = false;
           this.nlevel = null;
+          this.lastSnapshotAt = null;
+          this.setHostHidden(false);
         }
         if (this.options.onLobbyState) this.options.onLobbyState(this.lobbyState);
       } else if (data.type === 'select_result') {
@@ -184,7 +208,18 @@
         this.onGameStart(data);
       } else if (data.type === 'level_load') {
         this.onLevelLoad(data);
+      } else if (data.type === 'host_visibility') {
+        if (typeof data.hidden === 'boolean') this.setHostHidden(data.hidden);
+      } else if (data.type === 'perf_pong') {
+        if (this.perf && Number.isFinite(data.t)) this.perf.rtt(this.now() - data.t);
       }
+    }
+
+    setHostHidden(hidden) {
+      if (hidden === this.hostHidden) return;
+      this.hostHidden = hidden;
+      if (!hidden && this.lastSnapshotAt !== null) this.lastSnapshotAt = this.now();   // (戻った直後に「通信が不安定です」を出さない)
+      if (this.options.onHostVisibility) this.options.onHostVisibility(hidden);
     }
 
     finish(reason) {

@@ -246,11 +246,9 @@ describe('gauntlet.js(オンラインのゲーム同期)', { timeout: 20000 }, (
     assert.equal(guest.game.scoreboard.high.score, 10000, 'ゲストのハイスコア欄は自分の値に戻す');
   });
 
-  it('ゲスト: ゲーム中に部屋が閉じたら理由を表示し、ローカルに戻る。オンライン中は ESC とローカルの途中参加を受け付けない', async () => {
+  it('ゲスト: ゲーム中に部屋が閉じたら理由を表示し、ローカルに戻る。オンライン中はローカルの途中参加を受け付けない', async () => {
     const { host, guest } = await lobby();
     await start(host, guest);
-    assert.equal(pressKey(host, 'ESC'), true);
-    assert.equal(host.game.current, 'playing', 'オンライン中の ESC は無視する');
     host.input.keyDown('KeyF');   // (キーボード P2 の参加)
     await run([host], 2);
     assert.equal(host.game.team.players.filter((p) => p.joined).length, 2, 'ローカルの途中参加は受け付けない');
@@ -258,7 +256,7 @@ describe('gauntlet.js(オンラインのゲーム同期)', { timeout: 20000 }, (
     host.game.online.session.close();
     await until(() => guest.game.current === 'disconnected');
     assert.equal(guest.game.mode, 'local');
-    assert.deepEqual(guest.holder.view.last('message'), ['message', 'ホストが退出しました']);
+    assert.deepEqual(guest.holder.view.last('message'), ['message', 'The host has left']);
     assert.equal(guest.game.team.players.some((p) => p.joined), false);
   });
 });
@@ -422,9 +420,9 @@ describe('gauntlet.js(ゲーム中の途中参加)', { timeout: 30000 }, () => {
     assert.ok(hp[2].health > hp[2].type.health - 10, '初期体力(1秒ごとに減る)');
     assert.ok(Math.abs(hp[2].x - hp[0].x) <= 4 * TILE && Math.abs(hp[2].y - hp[0].y) <= 4 * TILE, '操作可能なプレイヤーの近く');
     assert.equal(host.game.team.lives, lives);
-    assert.equal(host.game.scoreboard.notice.text, '<b>みき</b>が参加しました');
-    await runUntil([host, guest, late], () => guest.game.scoreboard.notice.text === '<b>みき</b>が参加しました');
-    assert.equal(noticeDom.textContent, '<b>みき</b>が参加しました', 'テキストとして表示する');
+    assert.equal(host.game.scoreboard.notice.text, '<b>みき</b> joined');
+    await runUntil([host, guest, late], () => guest.game.scoreboard.notice.text === '<b>みき</b> joined');
+    assert.equal(noticeDom.textContent, '<b>みき</b> joined', 'テキストとして表示する');
 
     // 途中参加したゲストの操作でホストのプレイヤーが動く
     const x = hp[2].x;
@@ -436,8 +434,8 @@ describe('gauntlet.js(ゲーム中の途中参加)', { timeout: 30000 }, () => {
     // 退出すると全員に退出の通知
     late.game.online.session.leave();
     await until(() => !hp[2].joined);
-    assert.equal(host.game.scoreboard.notice.text, '<b>みき</b>が退出しました');
-    await runUntil([host, guest], () => guest.game.scoreboard.notice.text === '<b>みき</b>が退出しました');
+    assert.equal(host.game.scoreboard.notice.text, '<b>みき</b> left');
+    await runUntil([host, guest], () => guest.game.scoreboard.notice.text === '<b>みき</b> left');
   });
 
   it('ゲーム開始時の一斉参加では通知しない。退出して入り直すとスコア0から始まる', async () => {
@@ -454,13 +452,13 @@ describe('gauntlet.js(ゲーム中の途中参加)', { timeout: 30000 }, () => {
     hp[1].score = 1234;
     guest.game.online.session.leave();
     await until(() => !hp[1].joined);
-    assert.equal(host.game.scoreboard.notice.text, 'ゆうこが退出しました');
+    assert.equal(host.game.scoreboard.notice.text, 'ゆうこ left');
     const again = await lateGuest(host, 'ゆうこ');
     choose(again, 1);
     await runUntil([host, again], () => again.game.current === 'playing');
     assert.equal(hp[1].joined, true);
     assert.equal(hp[1].score, 0);
-    assert.equal(host.game.scoreboard.notice.text, 'ゆうこが参加しました');
+    assert.equal(host.game.scoreboard.notice.text, 'ゆうこ joined');
   });
 
   it('出口演出中に準備ができたら保留し、次のレベルで参加する(参加処理中のレベル移動)', async () => {
@@ -509,3 +507,223 @@ describe('gauntlet.js(ゲーム中の途中参加)', { timeout: 30000 }, () => {
     assert.equal(hp[2].joined, true);
   });
 });
+
+describe('gauntlet.js(スコアボードの表示名)', { timeout: 20000 }, () => {
+  it('オンラインのゲーム中は各枠に表示名を出し、ゲームを抜けたら消す。ローカルでは出さない', async () => {
+    const { host, guest } = await lobby();
+    assert.equal(host.game.scoreboard.vonline, false);
+    await start(host, guest);
+    await run([host, guest], 6);
+    for (const env of [host, guest]) {
+      assert.equal(env.game.scoreboard.vonline, true);
+      assert.deepEqual([...env.game.scoreboard.vnames], ['けんた', 'ゆうこ', '', '']);
+    }
+    host.game.online.session.close();
+    await until(() => guest.game.current === 'disconnected');
+    assert.equal(guest.game.scoreboard.vonline, false);
+    assert.deepEqual([...guest.game.scoreboard.vnames], ['', '', '', '']);
+
+    const local = startGame({});
+    games.push(local);
+    local.game.draw(ctx, 1);
+    assert.equal(local.game.scoreboard.vonline, false);
+  });
+});
+
+describe('gauntlet.js(オンラインの ESC と重ね表示)', { timeout: 20000 }, () => {
+  it('ホストの ESC で「部屋を閉じますか?」を出し、ゲームは進む。N / ESC で閉じ、Y で部屋を閉じてメニューへ', async () => {
+    const { host, guest } = await lobby();
+    await start(host, guest);
+    assert.equal(host.game.vhostwarn, true, 'ホストのゲーム中は前面に保つ注意');
+    assert.equal(guest.game.vhostwarn, false);
+    pressKey(host, 'Y');
+    assert.equal(host.game.current, 'playing', '確認を開く前の Y は何もしない');
+    pressKey(host, 'ESC');
+    await run([host, guest], 3);
+    assert.equal(host.game.voverlay, 'Close the room? (Y/N)');
+    assert.equal(host.game.current, 'playing');
+    const frame = host.game.drawFrame;
+    await run([host, guest], 3);
+    assert.ok(host.game.drawFrame > frame, 'ゲームは止まらない');
+    pressKey(host, 'N');
+    await run([host], 1);
+    assert.equal(host.game.voverlay, null);
+    pressKey(host, 'ESC');
+    pressKey(host, 'ESC');
+    await run([host], 1);
+    assert.equal(host.game.voverlay, null, 'もう一度 ESC で閉じる');
+    pressKey(host, 'ESC');
+    host.audioLog.length = 0;
+    pressKey(host, 'Y');
+    assert.equal(host.game.current, 'menu');
+    const menuMusic = host.audioLog.map((e) => e.join(' '));
+    assert.ok(menuMusic.lastIndexOf('play lostcorridors') > menuMusic.lastIndexOf('stop lostcorridors'), `メニューの BGM が鳴る: ${menuMusic.join(', ')}`);
+    assert.equal(host.game.mode, 'local');
+    assert.equal(host.game.online.session, null);
+    await run([host], 1);
+    assert.equal(host.game.voverlay, null);
+    assert.equal(host.game.vhostwarn, false);
+    await until(() => guest.game.current === 'disconnected');
+    assert.deepEqual(guest.holder.view.last('message'), ['message', 'The host has left']);
+  });
+
+  it('確認を開いたままゲームが終わったら、次のゲームでは閉じている', async () => {
+    const { host, guest } = await lobby();
+    await start(host, guest);
+    pressKey(host, 'ESC');
+    pressKey(guest, 'ESC');
+    host.game.endGame();   // (ゲームオーバーの演出の後と同じ)
+    await until(() => guest.game.current === 'lobby');
+    assert.equal(host.game.online.confirm, false);
+    assert.equal(guest.game.online.confirm, false);
+  });
+
+  it('レベルの読み込み中(ホストの開始待ち)は「Connection is unstable」を出さない', async () => {
+    const { host, guest } = await lobby();
+    pressKey(host, 'S');
+    await until(() => guest.game.current === 'loading');
+    guest.holder.clock.ms += 5000;
+    guest.game.update(1);
+    assert.equal(guest.game.current, 'loading');
+    assert.equal(guest.game.online.session.stalled(), true);
+    assert.equal(guest.game.voverlay, null);
+  });
+
+  it('ゲストの ESC で「退出しますか?」。Y で部屋を出てメニューへ、ホストのゲームは続き退出の通知が出る', async () => {
+    const { host, guest } = await lobby();
+    await start(host, guest);
+    pressKey(guest, 'ESC');
+    await run([host, guest], 1);
+    assert.equal(guest.game.voverlay, 'Leave the game? (Y/N)');
+    assert.equal(host.game.voverlay, null, '他の人には出ない');
+    pressKey(guest, 'Y');
+    assert.equal(guest.game.current, 'menu');
+    assert.equal(guest.game.mode, 'local');
+    await until(() => !host.game.team.players[1].joined);
+    assert.equal(host.game.current, 'playing');
+    assert.equal(host.game.scoreboard.notice.text, 'ゆうこ left');
+  });
+
+  it('オンラインのヘルプは Enter / Space で再開しない。ESC は確認を開く。ローカルは既存どおり', async () => {
+    const { host, guest } = await lobby();
+    await start(host, guest);
+    host.game.help('test');
+    assert.equal(host.game.current, 'help');
+    pressKey(host, 'RETURN');
+    pressKey(host, 'SPACE');
+    assert.equal(host.game.current, 'help', 'キーでは再開しない(4秒の自動再開だけ)');
+    pressKey(host, 'ESC');
+    assert.equal(host.game.current, 'help');
+    assert.equal(host.game.online.confirm, true);
+    host.game.autoresume();
+    assert.equal(host.game.current, 'playing');
+
+    const local = startGame({});
+    games.push(local);
+    local.game.help('test');
+    pressKey(local, 'RETURN');
+    assert.equal(local.game.current, 'playing');
+    local.game.help('test');
+    pressKey(local, 'ESC');
+    assert.equal(local.game.current, 'playing');
+    let asked = 0;
+    local.sandbox.confirm = () => { asked++; return false; };
+    pressKey(local, 'ESC');
+    assert.equal(asked, 1, 'ローカルの ESC は confirm');
+    assert.equal(local.game.current, 'playing');
+    local.game.update(1);
+    assert.equal(local.game.voverlay, null);
+    assert.equal(local.game.vhostwarn, false);
+  });
+
+  it('ホストのタブが隠れたら、ゲストに「The host\'s screen is hidden」。戻ったら消える', async () => {
+    const { host, guest } = await lobby();
+    await start(host, guest);
+    host.input.hide();
+    await until(() => guest.game.online.hostHidden);
+    await run([guest], 1);
+    assert.equal(guest.game.voverlay, 'The host\'s screen is hidden');
+    guest.holder.clock.ms += 5000;   // (スナップショットが止まっても「Connection is unstable」にしない)
+    await run([guest], 1);
+    assert.equal(guest.game.voverlay, 'The host\'s screen is hidden');
+    host.input.show();
+    await until(() => !guest.game.online.hostHidden);
+    await run([guest], 1);
+    assert.equal(guest.game.voverlay, null, '戻った直後は通信不安定にしない');
+  });
+
+  it('ゲストはスナップショットが2秒届かなければ「Connection is unstable」。届いたら消す', async () => {
+    const { host, guest } = await lobby();
+    await start(host, guest);
+    await run([host, guest], 6);
+    guest.holder.clock.ms += 1900;
+    await run([guest], 1);
+    assert.equal(guest.game.voverlay, null);
+    guest.holder.clock.ms += 200;
+    await run([guest], 1);
+    assert.equal(guest.game.voverlay, 'Connection is unstable');
+    await runUntil([host, guest], () => guest.game.voverlay === null);
+  });
+});
+
+describe('gauntlet.js(?perf=1 の入力反映の遅延)', { timeout: 20000 }, () => {
+  it('ゲストは、自分の入力が反映されたスナップショットを描画した時刻までを測る', async () => {
+    const Perf = require('../../src/client/js/coop/perf.js');
+    const { host, guest } = await lobby();
+    await start(host, guest);
+    const perf = new Perf({ now: () => guest.holder.clock.ms, log() {} });
+    guest.game.perf = perf;
+    guest.game.online.session.perf = perf;
+    guest.input.keyDown('ArrowRight');
+    await runUntil([host, guest], () => perf.inputs.count === 1);
+    guest.input.keyUp('ArrowRight');
+    await runUntil([host, guest], () => perf.inputs.count === 2);
+    const delay = perf.inputs.values[0];
+    assert.ok(delay > 0 && delay < 1000, `${delay}ms(補間の遅延を含む)`);
+    perf.inputSent(129);   // (自分の ackSeq 2 からは未来の seq。ホストのプレイヤーの ackSeq 0 からは「追いついた」に見える)
+    await run([host, guest], 15);
+    assert.equal(perf.inputs.count, 2, '自分のプレイヤーの ackSeq だけを見る');
+  });
+});
+
+describe('gauntlet.js(ホストが抜けたときのハイスコアと、参加画面・ロビーの BGM)', { timeout: 20000 }, () => {
+  it('ホストが ESC → Y で部屋を閉じたら、その時点のスコアでハイスコアを保存する', async () => {
+    const { host, guest } = await lobby();
+    await start(host, guest);
+    host.game.team.players[1].score = 54321;
+    pressKey(host, 'ESC');
+    pressKey(host, 'Y');
+    assert.equal(host.game.loadHighScore(), 54321);
+    assert.equal(host.game.loadHighWho(), 'valkyrie');
+    await until(() => guest.game.current === 'disconnected');
+    assert.notEqual(guest.game.loadHighScore(), 54321, 'ゲストは保存しない');
+  });
+
+  it('ホストの接続が切れたときも保存する', async () => {
+    const { host, guest } = await lobby();
+    await start(host, guest);
+    host.game.team.players[0].score = 77777;
+    host.game.onOnlineClosed('connection_lost');
+    assert.equal(host.game.current, 'disconnected');
+    assert.equal(host.game.loadHighScore(), 77777);
+  });
+
+  it('招待URLから開いたゲストも、参加画面・ロビーの最初の操作でメニューの BGM を鳴らす。ゲーム中は鳴らさない', async () => {
+    const { host, guest } = await lobby();
+    guest.audioLog.length = 0;
+    guest.input.keyDown('KeyA');
+    assert.equal(guest.game.current, 'lobby');
+    assert.deepEqual(guest.audioLog.filter((e) => e[0] === 'play').map((e) => e[1]), ['lostcorridors']);
+    const joining = online(lobby.url);
+    pressKey(joining, 'J');
+    assert.equal(joining.game.current, 'joining');
+    joining.audioLog.length = 0;
+    joining.input.keyDown('KeyA');
+    assert.ok(joining.audioLog.some((e) => e[0] === 'play' && e[1] === 'lostcorridors'), '参加画面');
+    await start(host, guest);
+    guest.audioLog.length = 0;
+    guest.input.keyDown('KeyA');
+    assert.equal(guest.audioLog.some((e) => e[1] === 'lostcorridors'), false);
+  });
+});
+

@@ -17,6 +17,8 @@ body {
 #splash         { position: absolute; display: none; }
 #canvas         { display: inline-block; vertical-align: top; -webkit-box-sizing: border-box; -moz-box-sizing: border-box; box-sizing: border-box; }
 #notice         { position: absolute; left: 0; width: 75%; top: 42%; text-align: center; font-size: 2.5em; font-weight: bold; color: white; text-shadow: 2px 2px 0 #F90503, -2px -2px 0 black; pointer-events: none; } /* centered on the canvas (canvas width is 75% of #gauntlet) */
+#overlay        { position: absolute; left: 0; width: 75%; top: 25%; text-align: center; font-size: 1.8em; font-weight: bold; color: white; pointer-events: none; background: rgba(0, 0, 0, 0.6); padding: 0.5em 0; text-shadow: 2px 2px 0 black; } /* online: the ESC confirmation, the host's hidden screen, the unstable connection (over the canvas, the game goes on) */
+#hostwarn       { position: absolute; left: 0; width: 75%; bottom: 0; text-align: center; font-size: 0.75em; color: #F90; pointer-events: none; } /* online host: keep this tab in front (the browser stops a hidden tab - and everybody's game) */
 #help           { position: absolute; width: 33%; left: 22%; top: 30%; text-align: center; font-size: 1.5em; font-weight: bold; background-color: rgba(255, 255, 255, 0.75); border: 6px solid black; color: black; padding: 1em; display: inline-block; border-radius: 0.5em; -webkit-box-sizing: border-box; -moz-box-sizing: border-box; box-sizing: border-box; }
 #scoreboard     { display: inline-block; vertical-align: top; -webkit-box-sizing: border-box; -moz-box-sizing: border-box; box-sizing: border-box; }
 #stats          { position: absolute; right: -90px; bottom: 0; color: white; }
@@ -83,6 +85,7 @@ body {
 
 #scoreboard .player           { height: 6em; border: 2px solid #222; margin: 1em 0.5em; padding: 0.5em 0; opacity: 0.5; -webkit-box-sizing: border-box; -moz-box-sizing: border-box; box-sizing: border-box; }
 #scoreboard .player .name     { font-weight: bold; }
+#scoreboard .player .who      { display: none; font-size: 75%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 0 0.5em; } /* online: the display name (only for players in the game) */
 #scoreboard .player .score    { display: none; }
 #scoreboard .player .health   { display: none; }
 #scoreboard .player .treasure { display: none; }
@@ -94,6 +97,8 @@ body {
 #scoreboard #lives img.life   { width: 1em; height: 1em; margin: 0 1px; }
 
 #scoreboard .player.active           { opacity: 1.0; }
+#scoreboard.online .player           { height: 6.9em; }
+#scoreboard.online .player.active .who { display: block; }
 #scoreboard .player.active .score    { display: inline-block; text-align: right; margin-right: 1em; }
 #scoreboard .player.active .health   { display: inline-block; text-align: left;  margin-left:  1em; }
 #scoreboard .player.active .treasure { display: block; text-align: left; margin: 0 0.5em; margin-top: 0.25em; }

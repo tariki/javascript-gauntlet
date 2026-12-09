@@ -161,13 +161,13 @@ describe('ロビー(HostSession / GuestSession と中継サーバー)', { timeou
   it('参加の失敗は code と表示文言で reject する(存在しない・満員・バージョン違い)', async () => {
     const { url } = await start();
     await assert.rejects(guest(url).session.joinRoom('ZZZZZZ', 'a'),
-      { code: 'ROOM_NOT_FOUND', message: '部屋が見つかりません。コードを確認してください' });
+      { code: 'ROOM_NOT_FOUND', message: 'Room not found. Please check the code' });
 
     const h = host(url);
     const { code } = await h.session.createRoom('host');
     for (let n = 0; n < 3; n++) await guest(url).session.joinRoom(code, `g${n}`);
     const late = guest(url);
-    await assert.rejects(late.session.joinRoom(code, 'late'), { code: 'ROOM_FULL', message: 'この部屋は満員です(4/4)' });
+    await assert.rejects(late.session.joinRoom(code, 'late'), { code: 'ROOM_FULL', message: 'This room is full (4/4)' });
     assert.equal(late.session.conn.send({ type: 'ping', t: 0 }), false, '失敗したら接続を閉じる');
 
     const old = await connect(url);

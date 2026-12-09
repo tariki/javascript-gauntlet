@@ -579,12 +579,12 @@ stateDiagram-v2
 
 | エラーコード | 発生条件 | ユーザーへの表示 |
 |---|---|---|
-| `ROOM_NOT_FOUND` | 存在しない部屋コードで参加しようとした | 部屋が見つかりません。コードを確認してください |
-| `ROOM_FULL` | 4人参加済みの部屋に参加しようとした | この部屋は満員です(4/4) |
-| `ROOM_LIMIT` | 同時部屋数の上限(`MAX_ROOMS`)、または同じIPアドレスから作れる部屋数の上限(`MAX_ROOMS_PER_IP`)に達している | サーバーが混み合っています。時間をおいて再度お試しください |
-| `VERSION_MISMATCH` | ホストとゲストのプロトコルバージョンが異なる | ゲームのバージョンが異なります。ページを再読み込みしてください |
-| `INVALID_MESSAGE` | メッセージの形式不正・サイズ上限超過・許可されない宛先や種別 | 通信エラーが発生しました(接続を切断) |
-| `RATE_LIMITED` | 送信レートの上限(毎秒120、最大240まで蓄積)、または同じIPアドレスからの部屋への参加の失敗(1分あたり20回)を超えた | 通信エラーが発生しました(接続を切断) |
+| `ROOM_NOT_FOUND` | 存在しない部屋コードで参加しようとした | Room not found. Please check the code |
+| `ROOM_FULL` | 4人参加済みの部屋に参加しようとした | This room is full (4/4) |
+| `ROOM_LIMIT` | 同時部屋数の上限(`MAX_ROOMS`)、または同じIPアドレスから作れる部屋数の上限(`MAX_ROOMS_PER_IP`)に達している | The server is busy. Please try again later |
+| `VERSION_MISMATCH` | ホストとゲストのプロトコルバージョンが異なる | The game version is different. Please reload the page |
+| `INVALID_MESSAGE` | メッセージの形式不正・サイズ上限超過・許可されない宛先や種別 | A communication error occurred(接続を切断) |
+| `RATE_LIMITED` | 送信レートの上限(毎秒120、最大240まで蓄積)、または同じIPアドレスからの部屋への参加の失敗(1分あたり20回)を超えた | A communication error occurred(接続を切断) |
 
 - 接続数の上限(全体 `MAX_CONNECTIONS`、IPアドレスごと `MAX_CONNECTIONS_PER_IP`)は **エラーコードを持たない**。WebSocket の接続時に HTTP 503 で拒否され、表示は `ROOM_LIMIT` と同じ「サーバーが混み合っています。…」
 - 上限の既定値(`MAX_ROOMS` / `MAX_ROOMS_PER_IP` など)は `docs/architecture.md` の環境変数の表

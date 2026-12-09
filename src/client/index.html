@@ -25,6 +25,10 @@
 
     <div id="notice" style="display:none;"></div>
 
+    <div id="overlay" style="display:none;"></div>
+
+    <div id="hostwarn" style="display:none;"></div>
+
     <div id="online"><span id="online-host">PRESS <b>H</b> TO HOST AN ONLINE GAME</span><br><span id="online-join">PRESS <b>J</b> TO JOIN AN ONLINE GAME</span></div>
 
     <div id="lobby"></div>
@@ -43,6 +47,7 @@
 
       <div id='warrior' class='player'>
         <div class='name'>Warrior</div>
+        <div class='who'></div>
         <div class='score'><div class='label'>Score</div><div class='value'>000000</div></div>
         <div class='health'><div class='label'>Health</div><div class='value'>000</div></div>
         <div class='treasure'>
@@ -55,6 +60,7 @@
 
       <div id='valkyrie' class='player'>
         <div class='name'>Valkyrie</div>
+        <div class='who'></div>
         <div class='score'><div class='label'>Score</div><div class='value'>000000</div></div>
         <div class='health'><div class='label'>Health</div><div class='value'>000</div></div>
         <div class='treasure'>
@@ -67,6 +73,7 @@
 
       <div id='wizard' class='player'>
         <div class='name'>Wizard</div>
+        <div class='who'></div>
         <div class='score'><div class='label'>Score</div><div class='value'>000000</div></div>
         <div class='health'><div class='label'>Health</div><div class='value'>000</div></div>
         <div class='treasure'>
@@ -79,6 +86,7 @@
 
       <div id='elf' class='player'>
         <div class='name'>Elf</div>
+        <div class='who'></div>
         <div class='score'><div class='label'>Score</div><div class='value'>000000</div></div>
         <div class='health'><div class='label'>Health</div><div class='value'>000</div></div>
         <div class='treasure'>
@@ -122,6 +130,8 @@
   <script src="js/coop/join.js?v=2"></script>
   <script src="js/coop/input-manager.js?v=2"></script>
   <script src="js/coop/scoreboard-state.js?v=2"></script>
+  <script src="js/coop/overlay.js?v=2"></script>
+  <script src="js/coop/perf.js?v=2"></script>
   <script src="js/coop/host-session.js?v=2"></script>
   <script src="js/coop/guest-session.js?v=2"></script>
   <script src="js/coop/lobby-view.js?v=2"></script>

@@ -15,7 +15,7 @@ describe('Coop.Protocol', () => {
     it('全てのエラーコードに表示文言がある', () => {
       assert.deepEqual(Object.keys(Protocol.ERROR).sort(), Object.keys(Protocol.ERROR_TEXT).sort());
       for (const code of Object.keys(Protocol.ERROR)) assert.equal(Protocol.ERROR[code], code);
-      assert.equal(Protocol.ERROR_TEXT.ROOM_FULL, 'この部屋は満員です(4/4)');
+      assert.equal(Protocol.ERROR_TEXT.ROOM_FULL, 'This room is full (4/4)');
     });
   });
 

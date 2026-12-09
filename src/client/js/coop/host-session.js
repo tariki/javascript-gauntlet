@@ -66,7 +66,10 @@
         return;
       }
       source.cues = this.cues.take();
+      const perf = session.options.perf;
+      const start = perf ? perf.now() : 0;
       const bytes = this.builder.build(source);
+      if (perf) perf.snapshot(perf.now() - start);   // (?perf=1: 対象の抽出 + エンコード)
       this.lastSize = bytes.length;
       session.conn.sendBinary(bytes);
     }
@@ -96,6 +99,7 @@
       this.joiners = new Map();   // 途中参加の予約: ピア番号 → スロット(level_ready で参加する)
       this.waiting = null;        // レベルの待ち合わせ { nlevel, pending: Set, proceed, timer }
       this.hostNet = null;        // ゲーム中の HostNet(今のレベルを知っている)
+      this.hidden = false;        // ホストのタブが非表示(ゲーム中ならゲストに host_visibility で知らせた)
     }
 
     /** @returns {Promise<{ code: string }>} 失敗は code(Protocol.ERROR か CONNECTION_FAILED)と表示文言を持つエラー */
@@ -234,10 +238,24 @@
       this.changed();
     }
 
+    /**
+     * ホストのタブの表示/非表示(document.visibilitychange)。ゲーム中なら全ゲストに host_visibility を送る
+     * (非表示の間はスナップショットが止まるため、Cue ではなく JSON で送る)。
+     */
+    setHidden(hidden) {
+      if (hidden === this.hidden) return;
+      this.hidden = hidden;
+      if (!this.closed && this.room.started) this.conn.send({ type: 'relay', data: { type: 'host_visibility', hidden } });
+    }
+
     onRelay(message) {
       const data = message.data;
       if (!data) return;
       if (data.type === 'level_ready') return this.onLevelReady(message.from, data);
+      if (data.type === 'perf_ping') {   // (?perf=1 のゲストが測るホストまでの往復遅延。t はそのまま返す)
+        if (Number.isFinite(data.t)) this.conn.send({ type: 'relay', to: message.from, data: { type: 'perf_pong', t: data.t } });
+        return;
+      }
       if (data.type !== 'select_character') return;
       const from = message.from;
       const started = this.room.started;
@@ -256,6 +274,7 @@
       this.conn.send({ type: 'relay', to: index, data: { type: 'game_start', nlevel: this.levelNumber(), highScore: this.highScore() } });
       const level = this.hostNet && this.hostNet.currentLevel();
       if (level) this.conn.send({ type: 'relay', to: index, data: { type: 'level_load', nlevel: level.nlevel, statics: level.statics } });
+      if (this.hidden) this.conn.send({ type: 'relay', to: index, data: { type: 'host_visibility', hidden: true } });
       // (最初のレベルの読み込み中なら、waitLevelReady の全員宛ての level_load が届く)
     }
 
