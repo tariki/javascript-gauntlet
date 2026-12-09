@@ -90,6 +90,7 @@ async function run(envs, frames) {
 /** 部屋を作り、ゲストが参加し、ホスト = Warrior(0)・ゲスト = Valkyrie(1) を選んだロビー */
 async function lobby() {
   const { url, relay } = await startRelay();
+  lobby.url = url;
   running.push(relay);
   const host = online(url);
   const guest = online(url);
@@ -372,5 +373,139 @@ describe('gauntlet.js(オンラインの効果音と演出)', { timeout: 20000 }
     host.game.online.session.close();
     await until(() => guest.game.current === 'disconnected');
     assert.ok(guest.audioLog.some((e) => e[0] === 'stop' && e[1] === 'citrinitas'));
+  });
+});
+
+/** ゲーム中に部屋へ入るゲスト(ロビーで「SELECT A CHARACTER TO JOIN」が出るまで) */
+async function lateGuest(host, name) {
+  const late = online(lobby.url);
+  pressKey(late, 'J');
+  late.holder.view.values = { code: host.game.online.code, name };
+  pressKey(late, 'RETURN');
+  await until(() => late.game.current === 'lobby' && late.game.online.state && late.game.online.state.started);
+  return late;
+}
+
+/** ロビーで slot を選ぶ(カーソルを右へ動かして Enter) */
+function choose(env, slot) {
+  for (let n = 0; n < slot; n++) pressKey(env, 'RIGHT', 'down');
+  pressKey(env, 'RETURN');
+}
+
+/** envs を進めながら fn が真になるまで待つ */
+async function runUntil(envs, fn, tries) {
+  for (let n = 0; n < (tries || 100) && !fn(); n++) await run(envs, 3);
+  assert.ok(fn(), 'timeout');
+}
+
+describe('gauntlet.js(ゲーム中の途中参加)', { timeout: 30000 }, () => {
+  it('ゲーム中に入ったゲストが空いているキャラクターを選ぶと、近くに初期値で登場する(残機は変わらない)。全員に参加の通知', async () => {
+    const { host, guest } = await lobby();
+    await start(host, guest);
+    await run([host, guest], 6);
+    const hp = host.game.team.players;
+    hp[0].score = 500;
+    const lives = host.game.team.lives;
+    const noticeDom = { textContent: '', show() {}, hide() {}, update() { throw new Error('innerHTML で書かない'); } };
+    host.game.scoreboard.noticeDom = noticeDom;   // (vm の DOM の要素は全部同じスタブ)
+    const late = await lateGuest(host, '<b>みき</b>');
+    assert.equal(late.holder.view.last('lobby')[1].view.status, 'SELECT A CHARACTER TO JOIN');
+    choose(late, 1);   // (ゆうこの Valkyrie)
+    await runUntil([host, guest], () => late.holder.view.last('flash'));
+    assert.equal(late.game.current, 'lobby', '参加中のキャラクターは選べない');
+    choose(late, 1);   // (カーソルは 2 = Wizard)
+    await runUntil([host, guest, late], () => late.game.current === 'playing');
+    assert.equal(late.game.mode, 'guest');
+    assert.equal(hp[2].joined, true);
+    assert.equal(hp[2].controller.kind, 'remote');
+    assert.deepEqual([hp[2].score, hp[2].keys, hp[2].potions], [0, 0, 0]);
+    assert.ok(hp[2].health > hp[2].type.health - 10, '初期体力(1秒ごとに減る)');
+    assert.ok(Math.abs(hp[2].x - hp[0].x) <= 4 * TILE && Math.abs(hp[2].y - hp[0].y) <= 4 * TILE, '操作可能なプレイヤーの近く');
+    assert.equal(host.game.team.lives, lives);
+    assert.equal(host.game.scoreboard.notice.text, '<b>みき</b>が参加しました');
+    await runUntil([host, guest, late], () => guest.game.scoreboard.notice.text === '<b>みき</b>が参加しました');
+    assert.equal(noticeDom.textContent, '<b>みき</b>が参加しました', 'テキストとして表示する');
+
+    // 途中参加したゲストの操作でホストのプレイヤーが動く
+    const x = hp[2].x;
+    late.input.keyDown('ArrowRight');
+    await runUntil([host, guest, late], () => hp[2].x > x);
+    late.input.keyUp('ArrowRight');
+    await runUntil([host, guest, late], () => late.game.guest.adapter.players[2].joined);
+
+    // 退出すると全員に退出の通知
+    late.game.online.session.leave();
+    await until(() => !hp[2].joined);
+    assert.equal(host.game.scoreboard.notice.text, '<b>みき</b>が退出しました');
+    await runUntil([host, guest], () => guest.game.scoreboard.notice.text === '<b>みき</b>が退出しました');
+  });
+
+  it('ゲーム開始時の一斉参加では通知しない。退出して入り直すとスコア0から始まる', async () => {
+    const { host, guest } = await lobby();
+    await start(host, guest);
+    await run([host, guest], 6);
+    assert.equal(host.game.scoreboard.notice.text, null);
+    assert.equal(guest.game.scoreboard.notice.text, null);
+    const hp = host.game.team.players;
+    const keyboard = hp[0].controller;
+    host.game.onGuestJoin(5, 0);   // (参加中のスロット: 中継・HostSession が防ぐが、念のため)
+    assert.equal(hp[0].controller, keyboard, '参加中のプレイヤーを乗っ取らない');
+    assert.equal(host.game.scoreboard.notice.text, null);
+    hp[1].score = 1234;
+    guest.game.online.session.leave();
+    await until(() => !hp[1].joined);
+    assert.equal(host.game.scoreboard.notice.text, 'ゆうこが退出しました');
+    const again = await lateGuest(host, 'ゆうこ');
+    choose(again, 1);
+    await runUntil([host, again], () => again.game.current === 'playing');
+    assert.equal(hp[1].joined, true);
+    assert.equal(hp[1].score, 0);
+    assert.equal(host.game.scoreboard.notice.text, 'ゆうこが参加しました');
+  });
+
+  it('出口演出中に準備ができたら保留し、次のレベルで参加する(参加処理中のレベル移動)', async () => {
+    const { host, guest } = await lobby();
+    await start(host, guest);
+    await run([host, guest], 6);
+    const hp = host.game.team.players;
+    const nlevel = host.game.map.nlevel;
+    host.game.team.levelExiting = true;   // (Warrior が出口に入った: 出口演出中)
+    host.game.teamRules.onPlayerExiting(hp[0]);
+    assert.equal(host.game.canJoin(), false);
+    const late = await lateGuest(host, 'みき');
+    choose(late, 2);
+    await runUntil([host, guest, late], () => host.game.pendingJoins.length === 1 || hp[2].joined);
+    assert.equal(hp[2].joined, false, '出口演出中は保留');
+    assert.equal(late.game.current, 'loading', 'ゲストは読み込み中のまま待つ');
+    host.game.nextLevel();
+    await runUntil([host, guest, late], () => host.game.current === 'playing' || host.game.current === 'help');
+    if (host.game.current === 'help') host.game.resume();
+    await runUntil([host, guest, late], () => late.game.current === 'playing');
+    assert.equal(host.game.map.nlevel, nlevel + 1);
+    assert.equal(hp[2].joined, true);
+    assert.equal(late.game.guest.map.nlevel, nlevel + 1, '新しいレベルを読み込んだ');
+    assert.equal(host.game.pendingJoins.length, 0);
+  });
+
+  it('保留中に退出したら参加しない。そのキャラクターを他の人が選べる', async () => {
+    const { host, guest } = await lobby();
+    await start(host, guest);
+    await run([host, guest], 6);
+    const hp = host.game.team.players;
+    host.game.team.levelExiting = true;   // (Warrior が出口に入った: 出口演出中)
+    host.game.teamRules.onPlayerExiting(hp[0]);
+    const late = await lateGuest(host, 'みき');
+    choose(late, 2);
+    await runUntil([host, guest, late], () => host.game.pendingJoins.length === 1);
+    late.game.online.session.leave();
+    await until(() => host.game.pendingJoins.length === 0);
+    host.game.team.levelExiting = false;   // (出口演出の終わり)
+    await run([host, guest], 6);
+    assert.equal(hp[2].joined, false);
+    assert.equal(host.game.scoreboard.notice.text, null, '参加していない人の退出は通知しない');
+    const next = await lateGuest(host, 'あや');
+    choose(next, 2);
+    await runUntil([host, guest, next], () => next.game.current === 'playing');
+    assert.equal(hp[2].joined, true);
   });
 });

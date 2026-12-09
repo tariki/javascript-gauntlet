@@ -145,11 +145,25 @@
     }
     const unselected = state.members.filter((m) => m.slot === null).map((m) => m.name);
     const canStart = unselected.length === 0 && !state.started;
+    const mine = state.members.find((m) => m.index === myIndex);
     let status;
-    if (state.started) status = 'GAME IN PROGRESS';
+    if (state.started && mine && mine.slot === null) status = 'SELECT A CHARACTER TO JOIN';   // (ゲーム中に入ったゲスト: 選ぶと途中参加する)
+    else if (state.started) status = 'GAME IN PROGRESS';
     else if (!isHost) status = 'WAITING FOR HOST';
     else status = canStart ? 'PRESS S TO START' : 'WAITING FOR PLAYERS';
     return { loading: false, isHost, rows, unselected, canStart, status };
+  }
+
+  /**
+   * 参加・退出の通知の文言(名前はテキストとして表示する)。
+   * @param {'joined'|'left'} kind
+   * @param {string|undefined} name - 表示名(分からなければ「Player N」)
+   * @param {number} slot - スロット(名前が分からないときの番号)
+   * @returns {string}
+   */
+  function noticeText(kind, name, slot) {
+    const who = name || `Player ${slot + 1}`;
+    return kind === 'joined' ? `${who}が参加しました` : `${who}が退出しました`;
   }
 
   /**
@@ -180,6 +194,6 @@
   }
 
   return {
-    CHARACTER_COUNT, CHARACTERS, MESSAGE, closedText, LobbyRoom, isLobbyState, moveCursor, view, inviteUrl, roomFromSearch, codeError,
+    CHARACTER_COUNT, CHARACTERS, MESSAGE, closedText, LobbyRoom, isLobbyState, moveCursor, view, noticeText, inviteUrl, roomFromSearch, codeError,
   };
 });

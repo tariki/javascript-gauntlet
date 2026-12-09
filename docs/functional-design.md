@@ -278,7 +278,7 @@ type Cue =
 | `notice {joined}` | リモートのプレイヤーの `joinPlayer` が成功したとき(ゲーム開始時の一斉参加では記録しない) |
 | `notice {left}` | リモートのプレイヤーの `leavePlayer` |
 
-**名前の表**: ゲストは `lobby_state` の `members` からスロット → 名前の表を作る。メンバーが抜けても名前はすぐには消さず、`notice {left}` を表示し終えた(2秒後)ときに消す
+**名前の表**: ゲストは `lobby_state` の `members` からスロット → 名前の表を作る。メンバーが抜けても名前はすぐには消さず、`notice {left}` を表示し終えた(2秒後)ときに消す(段階4の実装: 表(`online.names`)は消さずに、そのスロットを次に選んだメンバーの名前で上書きする。ホストも同じ表で通知を出す。文言は `Coop.Lobby.noticeText`。`#notice` は `textContent` で書き、名前を HTML として解釈しない)
 
 **制約**:
 - 送信頻度は20Hz(3フレームに1回)。勝敗時のズームアウト中(`lost` / `won`)は10Hz(6フレームに1回)に落とす(通信量の理由は `docs/architecture.md`)。ゲストは補間して描画する(A5。10Hz の間は補間遅延を 150〜200ms にする)
@@ -719,6 +719,7 @@ class Scoreboard {
 - **表示の条件(CSS)**: `#lives` はゲーム中(starting / loading / playing / help / won / lost)に表示し、メニューでは `visibility: hidden` で隠す(高さは常に確保し、レベル移動で下の枠がずれないようにする)。`#notice` は loading と help の間は隠す(通知の残り時間が止まっているため、またヘルプの文と重ならないように)
 - **観戦中の体力低下表示**: 観戦中は体力が0だが危険ではないため、体力低下の点滅(`weak`)をしない
 - **フェーズ1の範囲**: `#notice`(「EXTRA LIFE!」)まで。`#overlay` と他の通知(参加・退出・通信不安定など)、「WAITING」の表示(`mode` に `'online'` を渡す)は段階3で接続済み、`#overlay` と参加・退出・通信不安定の通知は段階4。残機増加の効果音は専用の音源がないため付けない
+- **段階4の実装(参加・退出の通知)**: `Scoreboard.showNotice(text)` で任意の文言を2秒表示する(「EXTRA LIFE!」も同じ経路)。`refreshNotice` は `textContent` で書く(表示名を HTML として解釈しない)
 
 - **PlayerLike**: ゲストは `Player` を持たないため、`PlayerView` を `Player` と同じ読み取り用プロパティ・メソッド(`type`、`health`、`score`、`keys`、`potions`、`weak()` など)で包むアダプタ(`Coop.PlayerViewAdapter`)を作り、既存の `refreshPlayer` / `Render.player` に渡す。`Render.player` は発光の描画に `player.canvas` / `player.ctx` を使うため、アダプタはスロットごとに作業用のキャンバスを1つずつ持つ(ゲーム開始時に作り、使い回す)。アダプタは `document` に依存しないよう、キャンバスを作る関数をコンストラクタで受け取る(`gauntlet.js` は `Game.createCanvas` を渡し、テストでは偽物を渡す)
 - `src/client/index.html` の4つのスコアボード枠(`#warrior` `#valkyrie` `#wizard` `#elf`)を使う
@@ -774,12 +775,27 @@ class Scoreboard {
 
 **段階3の実装**(ゲームの部分):
 - コールバックに `onInput(index, flags, seq)`(ゲーム中のゲストの INPUT。`gauntlet.js` が `InputManager.setRemote` に渡す)と `onPeerLeft(index)`(ゲーム中のゲストの退出)を追加
-- `startGame(nlevel)` → 参加するメンバー `[{ index, slot }]`(全員が選んでいなければ・ゲーム中なら `null`)。全ゲストに `game_start {nlevel, highScore}` を送り、`lobby_state.started` を true にする。ゲーム中に入ったゲストはロビーで `GAME IN PROGRESS` を見て次のゲームを待つ(途中参加は段階4)
+- `startGame(nlevel)` → 参加するメンバー `[{ index, slot }]`(全員が選んでいなければ・ゲーム中なら `null`)。全ゲストに `game_start {nlevel, highScore}` を送り、`lobby_state.started` を true にする。ゲーム中に入ったゲストは、段階3ではロビーで `GAME IN PROGRESS` を見て次のゲームを待った(段階4で途中参加に対応。下記)
 - `net(getSource, tile)` → `HostNet`(ポート `game.net`。`docs/architecture.md`)。`getSource()` はスナップショットの元(tick・nlevel・viewport・lives・players・entities・ackSeq と、勝敗の演出中かを表す `slow`)を返す
 - `endGame()`: `lobby_state.started` を false に戻す(ゲームの後、ホストが `backtolobby` したとき)
 - レベルの待ち合わせ(`HostNet.onLevelLoaded`): `level_load` を送り、`startGame` の時点のゲストのうち部屋に残っている全員の `level_ready`(`nlevel` が一致するもの)か15秒(`config.NET.LEVEL_READY_TIMEOUT_MS`)を待つ
 - INPUT はゲームに参加しているゲストからのものだけを受け付ける
 - `sendGameStartTo` / `sendLobbyState` / `addCue` / `sendSnapshotIfDue` は個別のメソッドにせず、`HostNet` と `onLobbyState` で行う
+
+**段階4の実装**(ゲーム中の途中参加。`.steering/20261208-mid-game-join/`):
+- コールバックに `onGuestJoin(index, slot)`(途中参加のゲストが今のレベルを読み込んだ)を追加(退出の通知の名前は、`gauntlet.js` がスロット → 名前の表から引く)
+- ゲーム中の `select_character` が成功したら、スロットを予約(`joiners`: ピア番号 → スロット)し、そのゲストにだけ `game_start`(今のレベル・ハイスコア)と今のレベルの `level_load` を送る。最初のレベルの読み込み中(`HostNet` がまだレベルを知らない)なら `level_load` は送らず、`waitLevelReady` の全員宛ての `level_load` を待たせる
+- ゲーム中のメンバー・予約中のゲストの `select_character` は無視する(ゲーム中に選び直させない)
+- 予約中のゲストの `level_ready` は、`nlevel` が今のレベルなら予約を解いて INPUT を受け付けるメンバーに加え、`onGuestJoin` を呼ぶ。違うレベルなら無視する(UC4 の「`level_load` を送り直す」の代わり。レベルが変わると `waitLevelReady` が全員宛てに新しい `level_load` を送るため、ゲストは読み込み直して再び `level_ready` を返す)。途中参加のゲストはレベルの待ち合わせ(`pending`)に入らない
+- 予約は、そのゲストの退出・`endGame`・`close` で解く
+- `HostNet.currentLevel()` → `{ nlevel, statics }`。`statics` は今のエンティティから作る(開いた扉・取った宝は含まない)。`SnapshotBuilder.currentStatics` を使う(`levelStatics` は前回値の表を作り直すため、ゲーム中に呼ぶと参加中のゲストへまだ送っていない変化が失われる)
+- `gauntlet.js` の `onGuestJoin(index, slot)`: `Coop.Join.decide` が受け付けなら `joinPlayer(controller, slot)`、保留なら `pendingJoins` に入れて受け付けられる最初のフレームで参加させ、拒否(`lost` / `won`)なら何もしない(全員がロビーに戻る)。予約スロットは `online.joinSlots[peerIndex]` に持つ。保留中に退出したら `pendingJoins` から外す。参加済みのスロットには入れない
+- 割り切り:
+  - 予約に期限はない。`level_ready` を返さないゲスト(読み込みの失敗など)のスロットは、そのゲストが退出するまで塞がる(ゲストがタブを閉じれば解ける)
+  - ゲームオーバー・クリアの演出中に選んだゲストも予約され、読み込みの後に参加は拒否されて、演出の後に全員とロビーへ戻る(演出は数秒)
+  - 通知の欄は1つで、2秒以内に次の通知(参加・退出・EXTRA LIFE!)が来たら上書きする
+  - 予約したスロットがすでに参加中なら(セッションが防ぐため起きない)、`joinPlayer` は警告を出して参加させない
+- リモートのプレイヤーが `joinPlayer` したら `state: playing`(ゲストは `loading` で待っている)と `notice {joined}` の Cue を記録する。ゲーム中の退出では `notice {left}` を記録する。ホスト自身も同じ通知を表示する
 
 **責務**:
 - 中継サーバーとの接続、部屋の作成
@@ -860,7 +876,7 @@ class GuestSession {
 - `Coop.LobbyView`(`lobby-view.js`、DOM): `showForm` / `formValues` / `setFormState` / `showLobby` / `flash` / `copy` / `showMessage` / `clear`。ボタンのクリックはコールバックで `gauntlet.js` に渡す
 - 状態遷移・キー操作・セッションの生成は `gauntlet.js`(`submitOnlineForm` / `createSession` / `refreshLobby` / `selectCharacter` / `leaveOnline` など)。`Coop.LobbyView` とセッションは初回使用時に作る
 - キャラクターの選び直しはできる(前に選んでいたものは空く)。選択を外す操作はない
-- ホストが START(S キー)を押すと `HostSession.startGame` でゲームを始める(段階3)。`lobby_state.started` が true の間、ロビーの状態表示は `GAME IN PROGRESS` で、開始できない
+- ホストが START(S キー)を押すと `HostSession.startGame` でゲームを始める(段階3)。`lobby_state.started` が true の間、ロビーの状態表示は `GAME IN PROGRESS` で、開始できない。ゲーム中に入ってまだキャラクターを選んでいないゲストには `SELECT A CHARACTER TO JOIN` と表示し、空いているキャラクターを選ぶと途中参加する(段階4)
 - ゲームの後は、演出(フェード)が終わったところで全員がロビーに戻る(`backtolobby`。部屋・メンバー・選択は維持)
 
 ### RelayConnection(新規・フェーズ2)

@@ -127,6 +127,16 @@ describe('Coop.SnapshotBuilder', () => {
       assert.deepEqual(added.statics.slice(0, 1), [{ id: 7, removed: false, sx: 1, sy: 11, x: 160, y: 64, w: 32, h: 32 }]);
     });
 
+    it('currentStatics は今の状態の全件を返し、まだ送っていない変化はそのまま次の build で送る(途中参加)', () => {
+      const entities = [door(96, 64), door(160, 64)];
+      const b = new SnapshotBuilder();
+      b.levelStatics(entities, TILE);
+      entities[0].active = false;   // 扉が開いた(まだ送っていない)
+      assert.deepEqual(b.currentStatics(entities, TILE), [{ id: 1, sx: 10, sy: 10, x: 156, y: 64, w: 44, h: 32 }]);
+      const s = read(b.build(source({ entities })));
+      assert.deepEqual(s.statics.slice(0, s.staticCount).map((x) => [x.id, x.removed]), [[0, true]], '参加中のゲストには変化を送る');
+    });
+
     it('変化が200件を超えた分は次回に送る', () => {
       const entities = [];
       for (let n = 0; n < 250; n++) entities.push(treasure(n, 0));

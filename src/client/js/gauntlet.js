@@ -369,7 +369,7 @@ Gauntlet = function() {
         this.teamRules   = this.createTeamRules();
         this.input       = this.createInput();
         this.pendingJoins = []; // controllers that asked to join while joining was on hold (e.g. during the exit animation)
-        this.online      = { mode: null, session: null, view: null, code: null, myIndex: null, state: null, cursor: 0, busy: false }; // online room and lobby (PRD F7)
+        this.online      = { mode: null, session: null, view: null, code: null, myIndex: null, state: null, cursor: 0, busy: false, names: [], joinSlots: [] }; // online room and lobby (PRD F7). names: slot -> display name (kept after the member left - for the notice), joinSlots: peer index -> reserved slot of a guest joining the game in progress
         this.mode        = 'local';         // 'local', or an online game: 'host' (simulates, sends snapshots) / 'guest' (draws the host's snapshots) (PRD F6)
         this.net         = Coop.NullNet;    // port game.net (docs/architecture.md) - the host's HostNet during an online game
         this.guest       = null;            // the guest's drawing state during an online game (see onGuestGameStart)
@@ -505,7 +505,7 @@ Gauntlet = function() {
       if (this.pendingJoins.length && this.canJoin()) {
         for(n = 0 ; n < this.pendingJoins.length ; n++) {
           if (this.pendingJoins[n].connected !== false) // a gamepad unplugged while waiting doesnt join
-            this.joinPlayer(this.pendingJoins[n]);
+            this.joinPlayer(this.pendingJoins[n], this.reservedSlot(this.pendingJoins[n]));
         }
         set_clear(this.pendingJoins);
       }
@@ -515,19 +515,48 @@ Gauntlet = function() {
       return Coop.Join.decide(this.current, this.team.levelExiting) === Coop.Join.DECISION.ACCEPT;
     },
 
-    joinPlayer: function(controller) { // next free character, near the players who are still playing, with initial health/score/keys/potions
+    joinPlayer: function(controller, slot) { // the next free character (online: the guest's reserved one), near the players who are still playing, with initial health/score/keys/potions
       var player, pos,
           players = this.team.players,
-          slot    = Coop.Join.nextFreeSlot(players),
           origin  = Coop.Join.joinOrigin(players) || this.map.start; // (computed before the new player joins)
-      if (slot < 0)
+      slot = (slot === undefined) ? Coop.Join.nextFreeSlot(players) : slot;
+      if ((slot < 0) || players[slot].joined) {
+        if (controller.kind === 'remote')
+          console.warn('online: the reserved character ' + slot + ' is already playing - guest ' + controller.peerIndex + ' cannot join'); // (the session prevents this)
         return null;
+      }
       player = players[slot];
       player.join(PLAYERS[slot], controller);
       pos = this.map.findFreeSpot(origin.x, origin.y, player);
       this.map.occupy(pos.x, pos.y, player);
       this.input.stateFor(controller).sync(); // the join button may still be held - dont mistake it for a released potion button
+      if (controller.kind === 'remote') { // online: a guest joined the game in progress (PRD F7)
+        this.net.addCue({ kind: 'state', state: 'playing' }); // (the guest waits in loading until then)
+        this.net.addCue({ kind: 'notice', notice: 'joined', slot: slot });
+        this.showOnlineNotice('joined', slot);
+      }
       return player;
+    },
+
+    reservedSlot: function(controller) { // the slot an online guest chose in the lobby (undefined: the next free one - local)
+      return (controller.kind === 'remote') ? this.online.joinSlots[controller.peerIndex] : undefined;
+    },
+
+    onGuestJoin: function(index, slot) { // online host: a guest who came during the game has loaded the level - join now, or once joining is possible (PRD F7)
+      var controller;
+      if (this.mode !== 'host')
+        return;
+      this.input.clearRemote(index);
+      controller = this.input.remote(index);
+      this.online.joinSlots[index] = slot;
+      switch(Coop.Join.decide(this.current, this.team.levelExiting)) {
+        case Coop.Join.DECISION.ACCEPT: this.joinPlayer(controller, slot); break;
+        case Coop.Join.DECISION.HOLD:   if (!set_contains(this.pendingJoins, controller)) set_add(this.pendingJoins, controller); break;
+      } // (reject: the game is over - everybody goes back to the lobby)
+    },
+
+    showOnlineNotice: function(kind, slot) { // "[name] joined" / "[name] left" (2 seconds)
+      this.scoreboard.showNotice(Coop.Lobby.noticeText(kind, this.online.names[slot], slot));
     },
 
     isAssigned: function(controller) {
@@ -738,6 +767,7 @@ Gauntlet = function() {
             onClosed:       function(reason) { if (online.session === session) self.onOnlineClosed(reason); },
             onInput:        function(index, flags, seq) { if (online.session === session) self.input.setRemote(index, flags, seq); },   // (host)
             onPeerLeft:     function(index)  { if (online.session === session) self.onGuestLeft(index); },                       // (host)
+            onGuestJoin:    function(index, slot) { if (online.session === session) self.onGuestJoin(index, slot); },          // (host)
             onGameStart:    function(nlevel, highScore) { if (online.session === session) self.onGuestGameStart(nlevel, highScore); }, // (guest)
             onLevelLoad:    function(nlevel) { if (online.session === session) self.onGuestLevelLoad(nlevel); },                 // (guest)
             onCue:          function(cue, stale) { if (online.session === session) self.onGuestCue(cue, stale); }               // (guest)
@@ -801,7 +831,12 @@ Gauntlet = function() {
     },
 
     onLobbyState: function(state) {
+      var n, members = state.members;
       this.online.state = state;
+      for(n = 0 ; n < members.length ; n++) {
+        if (members[n].slot !== null)
+          this.online.names[members[n].slot] = members[n].name; // (not removed when the member leaves - the "left" notice comes later)
+      }
       if ((this.mode === 'guest') && !state.started && !this.is('won') && !this.is('lost') && this.can('backtolobby'))
         this.backtolobby(); // the host went back to the lobby (a guest in won/lost goes back after its own fade)
       this.refreshLobby();
@@ -838,10 +873,15 @@ Gauntlet = function() {
     onGuestLeft: function(index) { // online host: a guest left during the game - their character leaves, the game goes on (team lives unchanged)
       var n, p, players = this.team.players, controller = this.input.remote(index);
       this.input.clearRemote(index);
+      if (set_contains(this.pendingJoins, controller))
+        set_remove(this.pendingJoins, controller); // (left while waiting to join)
+      delete this.online.joinSlots[index];       // (the peer index may be reused by the next guest)
       for(n = 0 ; n < players.length ; n++) {
         p = players[n];
         if (p.joined && (p.controller === controller)) {
           p.leave();
+          this.net.addCue({ kind: 'notice', notice: 'left', slot: p.slot });
+          this.showOnlineNotice('left', p.slot);
           if (this.map)
             this.map.unoccupy(p);
           if (this.team.levelExiting && (this.team.exitingSlot === p.slot) && this.is('playing'))
@@ -911,6 +951,9 @@ Gauntlet = function() {
       else if (cue.kind === 'extraLife') {
         this.scoreboard.onExtraLife();
       }
+      else if (cue.kind === 'notice') {
+        this.showOnlineNotice(cue.notice, cue.slot);
+      }
       else if (cue.kind === 'state') {
         if (cue.state === 'playing') {
           if (this.is('help'))
@@ -945,6 +988,8 @@ Gauntlet = function() {
       online.code    = null;
       online.myIndex = null;
       online.busy    = false;
+      online.names.length     = 0;
+      online.joinSlots.length = 0;
       if (session)
         this.closeSession(session, online.mode);
       if (online.view)
@@ -2296,7 +2341,11 @@ Gauntlet = function() {
     },
 
     onExtraLife: function() {
-      this.notice.show(Coop.ScoreboardState.NOTICE.EXTRA_LIFE, Coop.config.UI.NOTICE_FRAMES);
+      this.showNotice(Coop.ScoreboardState.NOTICE.EXTRA_LIFE);
+    },
+
+    showNotice: function(text) { // shown for Coop.config.UI.NOTICE_FRAMES (2 seconds)
+      this.notice.show(text, Coop.config.UI.NOTICE_FRAMES);
       this.refreshNotice();
     },
 
@@ -2313,7 +2362,10 @@ Gauntlet = function() {
     refreshNotice: function() {
       if (this.notice.text !== this.vnotice) {
         if (this.vnotice = this.notice.text)
-          this.noticeDom.update(this.vnotice).show();
+        {
+          this.noticeDom.textContent = this.vnotice; // (the online notices contain display names - text, not HTML)
+          this.noticeDom.show();
+        }
         else
           this.noticeDom.hide();
       }

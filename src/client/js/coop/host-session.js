@@ -2,7 +2,7 @@
  * Coop.HostSession: ホストの中継サーバーとの通信(docs/functional-design.md の HostSession・UC4)。
  * ロビー: 部屋の作成、ゲストの参加・退出・キャラクター選択の判定(Coop.Lobby.LobbyRoom)、lobby_state の配信。
  * ゲーム: game_start、レベルの待ち合わせ(level_load → level_ready)、スナップショットの送信(HostNet)、INPUT の受信、
- * ゲーム中の退出、終了後のロビーへの復帰(PRD F6)。
+ * ゲーム中の退出と途中参加(予約 → game_start / level_load → level_ready で参加)、終了後のロビーへの復帰(PRD F6・F7)。
  * 依存(RelayConnection・Lobby・WebSocket)は注入できる。Node.js では本物の中継サーバーで統合テストする。
  */
 (function(root, factory) {
@@ -30,6 +30,7 @@
       this.builder = new SnapshotBuilder({ warn: (text) => console.warn(text) });
       this.lastSent = null;
       this.lastSize = 0;
+      this.level = null;   // 今のレベル { nlevel, map }(読み込みが終わったもの。途中参加のゲストに送る)
     }
 
     addCue(cue) {
@@ -40,8 +41,15 @@
     onLevelLoaded(map, proceed) {
       this.cues.clear();
       this.lastSent = null;
+      this.level = { nlevel: map.nlevel, map };
       const statics = this.builder.levelStatics(map.entities, this.tile);
       this.session.waitLevelReady(map.nlevel, statics, proceed);
+    }
+
+    /** @returns {{ nlevel: number, statics: object[] }|null} 今のレベルと動かないエンティティの今の状態(最初のレベルの読み込み前は null) */
+    currentLevel() {
+      if (!this.level) return null;
+      return { nlevel: this.level.nlevel, statics: this.builder.currentStatics(this.level.map.entities, this.tile) };
     }
 
     /** draw の後に毎フレーム呼ぶ。送信間隔に達していればスナップショットを1件送る */
@@ -71,6 +79,7 @@
      *   connection: RelayConnection の options への追加(タイマーの注入など。テスト用)
      *   onLobbyState(state): ロビーの状態が変わった / onClosed(reason): 'idle' | 'connection_lost'
      *   onInput(index, flags, seq): ゲーム中のゲストの INPUT / onPeerLeft(index): ゲーム中のゲストの退出
+     *   onGuestJoin(index, slot): 途中参加のゲストがレベルを読み込んだ(そのスロットに参加させる)
      */
     constructor(options) {
       this.options = options;
@@ -84,7 +93,9 @@
         clearTimeout: (options.connection && options.connection.clearTimeout) || ((id) => clearTimeout(id)),
       };
       this.playing = new Set();   // ゲームに参加しているゲストのピア番号
+      this.joiners = new Map();   // 途中参加の予約: ピア番号 → スロット(level_ready で参加する)
       this.waiting = null;        // レベルの待ち合わせ { nlevel, pending: Set, proceed, timer }
+      this.hostNet = null;        // ゲーム中の HostNet(今のレベルを知っている)
     }
 
     /** @returns {Promise<{ code: string }>} 失敗は code(Protocol.ERROR か CONNECTION_FAILED)と表示文言を持つエラー */
@@ -149,13 +160,16 @@
      * @returns {HostNet} game.net に設定する
      */
     net(getSource, tile) {
-      return new HostNet(this, getSource, tile);
+      this.hostNet = new HostNet(this, getSource, tile);
+      return this.hostNet;
     }
 
     /** ゲームの後、ロビーへ戻る(lobby_state を started: false にする) */
     endGame() {
       this.cancelWaiting();
       this.playing.clear();
+      this.joiners.clear();
+      this.hostNet = null;
       if (!this.room || !this.room.started) return;
       this.room.started = false;
       if (!this.closed) this.changed();
@@ -198,6 +212,7 @@
       if (this.closed) return;
       this.closed = true;
       this.cancelWaiting();
+      this.joiners.clear();
       this.conn.send({ type: 'leave_room' });
       this.conn.close();
     }
@@ -210,6 +225,7 @@
 
     onPeerLeft(message) {
       this.room.removeMember(message.index);
+      this.joiners.delete(message.index);   // (途中参加の準備中に抜けたら予約を解く)
       if (this.playing.delete(message.index)) {
         if (this.waiting) this.waiting.pending.delete(message.index);
         if (this.options.onPeerLeft) this.options.onPeerLeft(message.index);
@@ -223,16 +239,47 @@
       if (!data) return;
       if (data.type === 'level_ready') return this.onLevelReady(message.from, data);
       if (data.type !== 'select_character') return;
-      const result = this.room.select(message.from, data.slot);
+      const from = message.from;
+      const started = this.room.started;
+      if (started && (this.playing.has(from) || this.joiners.has(from))) return;   // (ゲーム中のメンバーは選び直せない)
+      const result = this.room.select(from, data.slot);
       if (result.reason === 'invalid') return;   // (範囲外のスロット・部屋にいないピア)
-      this.conn.send({ type: 'relay', to: message.from, data: Object.assign({ type: 'select_result' }, result) });
-      if (result.ok) this.changed();
+      this.conn.send({ type: 'relay', to: from, data: Object.assign({ type: 'select_result' }, result) });
+      if (!result.ok) return;
+      this.changed();
+      if (started) this.startJoin(from, data.slot);
+    }
+
+    /** ゲーム中に選んだゲストの途中参加を始める: スロットを予約し、そのゲストにだけ game_start と今のレベルの level_load を送る */
+    startJoin(index, slot) {
+      this.joiners.set(index, slot);
+      this.conn.send({ type: 'relay', to: index, data: { type: 'game_start', nlevel: this.levelNumber(), highScore: this.highScore() } });
+      const level = this.hostNet && this.hostNet.currentLevel();
+      if (level) this.conn.send({ type: 'relay', to: index, data: { type: 'level_load', nlevel: level.nlevel, statics: level.statics } });
+      // (最初のレベルの読み込み中なら、waitLevelReady の全員宛ての level_load が届く)
+    }
+
+    /** @returns {number} 今のレベル(最初のレベルの読み込み中は待ち合わせ中のレベル、それもなければ 0) */
+    levelNumber() {
+      if (this.hostNet && this.hostNet.level) return this.hostNet.level.nlevel;
+      return this.waiting ? this.waiting.nlevel : 0;
     }
 
     onLevelReady(from, data) {
+      if (this.joiners.has(from)) return this.onJoinerReady(from, data.nlevel);
       if (!this.waiting || data.nlevel !== this.waiting.nlevel) return;
       this.waiting.pending.delete(from);
       this.checkReady();
+    }
+
+    /** 途中参加のゲストが今のレベルを読み込んだら参加させる(違うレベルなら、全員宛ての新しい level_load の後の level_ready を待つ) */
+    onJoinerReady(index, nlevel) {
+      const level = this.hostNet && this.hostNet.level;
+      if (!level || nlevel !== level.nlevel) return;
+      const slot = this.joiners.get(index);
+      this.joiners.delete(index);
+      this.playing.add(index);
+      if (this.options.onGuestJoin) this.options.onGuestJoin(index, slot);
     }
 
     /** 全ゲストへ lobby_state を送り、画面に知らせる */
@@ -250,6 +297,7 @@
       if (this.closed) return;
       this.closed = true;
       this.cancelWaiting();
+      this.joiners.clear();
       this.conn.close();
       if (this.options.onClosed) this.options.onClosed(reason);
     }

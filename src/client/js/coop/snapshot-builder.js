@@ -60,13 +60,27 @@
      * @returns {Array<{ id, sx, sy, x, y, w, h, anim? }>}
      */
     levelStatics(entities, tile) {
-      const list = [];
       this.sent.length = 0;
+      return this.staticList(entities, tile, this.sent);
+    }
+
+    /**
+     * ゲーム中の途中参加: 動かないエンティティの今の状態の全件を返す。前回値の表は変えない
+     * (まだ送っていない変化を、参加中のゲストに次のスナップショットで送るため)。
+     * @returns {Array<{ id, sx, sy, x, y, w, h, anim? }>}
+     */
+    currentStatics(entities, tile) {
+      return this.staticList(entities, tile, null);
+    }
+
+    /** @param {Array<object>|null} record - 見た目を id で記録する表(null なら記録しない) */
+    staticList(entities, tile, record) {
+      const list = [];
       for (let id = 0; id < entities.length; id++) {
         const e = entities[id];
         if (!isStatic(e)) continue;
         const look = staticLook(e, tile, {});
-        this.sent[id] = look;
+        if (record) record[id] = look;
         if (!look.active) continue;
         const item = { id, sx: look.sx, sy: look.sy, x: look.x, y: look.y, w: look.w, h: look.h };
         if (e.treasure && e.type.frames > 1) item.anim = { frames: e.type.frames, fpf: e.type.fpf };

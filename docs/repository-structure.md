@@ -79,7 +79,7 @@ javascript-gauntlet/
 | `camera.js` | ロジック | ○ | 重心計算とクランプ(`centroid` / `clamp`)、移動後に全員が画面に収まるかの判定(`fitsAfterMove`) |
 | `spawn.js` | ロジック | ○ | 空きマス探索(`findFreeSpot` の計算部分) |
 | `input-state.js` | ロジック | ○ | キー状態 → `PlayerInput` の合成、ビットフラグ変換、ポーションの「離した」検出、ゲームパッドの不感帯処理、再接続したゲームパッドの割り当ての探索 |
-| `join.js` | ロジック | ○ | ローカルの途中参加の判定(`decide`: 受け付ける・保留・拒否)、空きスロット、出現の基準位置(`joinOrigin`) |
+| `join.js` | ロジック | ○ | 途中参加の判定(`decide`: 受け付ける・保留・拒否。ローカルとオンラインで共通)、空きスロット、出現の基準位置(`joinOrigin`) |
 | `cue-buffer.js` | ネットワーク | ○ | `CueBuffer`: Cue の蓄積、同じ `sound` の統合、255件の上限処理、繰り越し |
 | `net.js` | ネットワーク | ○ | ポート `game.net` の既定実装 `NullNet`(ローカルとゲスト用。何もしない)。`HostNet` は `HostSession` が提供する |
 | `snapshot-builder.js` | ネットワーク | ○ | プレイヤー・エンティティ・ビューポートを、事前確保したバッファへ直接書き込む(エンティティ上限と優先順位、Cue の繰り越しと重複排除を含む) |
