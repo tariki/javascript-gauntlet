@@ -124,6 +124,15 @@ describe('Coop.Lobby', () => {
       assert.equal(room.toState().started, true);
     });
 
+    it('ゲーム中に入ってまだ選んでいないゲストには SELECT A CHARACTER TO JOIN', () => {
+      const started = Object.assign({}, state, { started: true });
+      assert.equal(Lobby.view(started, 2, 0).status, 'SELECT A CHARACTER TO JOIN');
+      assert.equal(Lobby.view(started, 2, 0).canStart, false);
+      assert.equal(Lobby.view(started, 1, 0).status, 'GAME IN PROGRESS', '選んだ後(参加処理中・参加中)');
+      assert.equal(Lobby.view(started, 0, 0).status, 'GAME IN PROGRESS', 'ホスト');
+      assert.equal(Lobby.view(started, 3, 0).status, 'GAME IN PROGRESS', '(メンバーの一覧にまだいない)');
+    });
+
     it('ゲストには WAITING FOR HOST', () => {
       const v = Lobby.view(state, 1, 0);
       assert.equal(v.isHost, false);
@@ -155,6 +164,12 @@ describe('Coop.Lobby', () => {
       assert.equal(Lobby.codeError('K7MPQO'), MESSAGE.INVALID_CODE);
       assert.equal(Lobby.codeError(''), MESSAGE.INVALID_CODE);
     });
+  });
+
+  it('noticeText は参加・退出の文言(名前がなければ Player N)', () => {
+    assert.equal(Lobby.noticeText('joined', 'ゆうこ', 1), 'ゆうこが参加しました');
+    assert.equal(Lobby.noticeText('left', '<b>x</b>', 2), '<b>x</b>が退出しました');
+    assert.equal(Lobby.noticeText('left', undefined, 2), 'Player 3が退出しました');
   });
 
   it('closedText は理由ごとの文言(知らない理由は接続が切れました)', () => {

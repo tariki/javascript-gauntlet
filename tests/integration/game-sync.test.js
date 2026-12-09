@@ -56,8 +56,23 @@ async function room(guestCount, hostExtra) {
     await h.onLobbyState.wait((s) => s.members.some((m) => m.index === n + 1 && m.slot === n + 1));
     guests.push(g);
   }
-  return { h, guests };
+  return { h, guests, url: r.url };
 }
+
+/** ゲーム中に部屋へ入るゲスト(キャラクターはまだ選ばない) */
+async function lateGuest(url, h, name) {
+  const g = { onGameStart: recorder(), onLevelLoad: recorder(), onCue: recorder(), onLobbyState: recorder(), onSelectResult: recorder(), clock: 0 };
+  g.session = new GuestSession({ url, WebSocket: BrowserLikeWebSocket, now: () => g.clock,
+    onGameStart: (nlevel, hs) => g.onGameStart([nlevel, hs]), onLevelLoad: g.onLevelLoad, onSelectResult: g.onSelectResult,
+    onCue: (cue, stale) => g.onCue([cue, stale]), onLobbyState: g.onLobbyState });
+  sessions.push(g.session);
+  const { index } = await g.session.joinRoom(h.session.code, name);
+  g.index = index;
+  await g.onLobbyState.wait((s) => s.started && s.members.some((m) => m.index === index));
+  return g;
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function gameState() {
   const players = [{ slot: 0, joined: true, x: 64, y: 64, frame: 0, health: 700, score: 0, keys: 0, potions: 0 },
@@ -219,5 +234,115 @@ describe('ゲーム同期(HostSession / GuestSession と中継サーバー)', { 
     assert.equal(s.interpolator.count, 0, '違うレベルのスナップショットは捨てる');
     s.onBinary(0, builder.build(Object.assign({}, source, { nlevel: 1, cues: [] })));
     assert.equal(s.interpolator.count, 1);
+  });
+});
+
+describe('途中参加(HostSession / GuestSession と中継サーバー)', { timeout: 15000 }, () => {
+  /** ゲスト1人とゲームを始め、レベル2を読み込んで遊んでいる状態 */
+  async function playing(extra) {
+    const joins = recorder();
+    const left = recorder();
+    const r = await room(1, Object.assign({ onGuestJoin: (i, slot) => joins([i, slot]), onPeerLeft: left }, extra));
+    r.h.session.startGame(9);
+    const state = gameState();
+    const net = r.h.session.net(() => state.source, TILE);
+    let proceeded = 0;
+    net.onLevelLoaded(state.map, () => proceeded++);
+    r.guests[0].session.sendLevelReady(2);
+    await until(() => proceeded === 1);
+    return Object.assign(r, { joins, left, state, net });
+  }
+
+  it('ゲーム中に選んだゲストだけに game_start と今のレベルの level_load が届き、level_ready で onGuestJoin', async () => {
+    const { h, guests: [g1], url, joins, state, net } = await playing();
+    state.door.active = false;   // (扉が開いた後に入ってくる)
+    const late = await lateGuest(url, h, 'ゆうこ');
+    late.session.selectCharacter(1);
+    assert.equal((await late.onSelectResult.wait()).reason, 'taken', '参加中のキャラクターは選べない');
+    late.session.selectCharacter(2);
+    assert.equal((await late.onSelectResult.wait((r) => r.ok)).ok, true);
+    assert.deepEqual(await late.onGameStart.wait(), [2, 777]);
+    assert.equal(await late.onLevelLoad.wait(), 2);
+    assert.equal(late.session.statics()[0], undefined, '開いた扉は今の状態として含まない');
+    assert.equal(h.session.state().members.find((m) => m.index === late.index).slot, 2, '予約したスロットは lobby_state に出る');
+    await sleep(50);
+    assert.equal(g1.onGameStart.values.length, 1, '他のゲストには送らない');
+    assert.equal(g1.onLevelLoad.values.length, 1);
+
+    late.session.selectCharacter(3);   // (予約中の選び直し)
+    g1.session.selectCharacter(3);     // (ゲーム中のメンバーの選び直し)
+    await sleep(50);
+    assert.equal(late.onSelectResult.values.length, 2, '返事をしない');
+    assert.equal(h.session.state().members.find((m) => m.index === 1).slot, 1);
+
+    late.session.sendLevelReady(1);   // (違うレベル)
+    await sleep(50);
+    assert.deepEqual(joins.values, []);
+    late.session.sendLevelReady(2);
+    assert.deepEqual(await joins.wait(), [late.index, 2]);
+    assert.equal(h.session.playing.has(late.index), true, '以後は INPUT を受け付ける');
+
+    net.afterDraw(0);   // (扉が開いたことは、参加中のゲストにはまだ送っていない)
+    await until(() => g1.session.interpolator.count === 1);
+    assert.equal(g1.session.statics()[0], undefined, '途中参加の level_load の後も、参加中のゲストに変化を送る');
+  });
+
+  it('参加処理中にレベルが変わったら、新しいレベルの level_ready で参加する', async () => {
+    const { h, url, joins, net } = await playing();
+    const late = await lateGuest(url, h, 'b');
+    late.session.selectCharacter(3);
+    await late.onLevelLoad.wait((n) => n === 2);
+    net.onLevelLoaded({ nlevel: 3, entities: [] }, () => {});
+    assert.equal(await late.onLevelLoad.wait((n) => n === 3), 3, '全員宛ての level_load が届く');
+    late.session.sendLevelReady(2);
+    await sleep(50);
+    assert.deepEqual(joins.values, [], '古いレベルでは参加しない');
+    late.session.sendLevelReady(3);
+    assert.deepEqual(await joins.wait(), [late.index, 3]);
+  });
+
+  it('参加処理中に抜けたら予約が解け、他の人が選べる。ゲーム中の退出は onPeerLeft', async () => {
+    const { h, guests: [g1], url, joins, left } = await playing();
+    const late = await lateGuest(url, h, 'c');
+    late.session.selectCharacter(2);
+    await late.onGameStart.wait();
+    late.session.leave();
+    await until(() => !h.session.state().members.some((m) => m.index === late.index));
+    assert.equal(h.session.joiners.size, 0);
+    assert.deepEqual(left.values, [], '参加前の退出はゲームに関係しない');
+    const next = await lateGuest(url, h, 'd');
+    next.session.selectCharacter(2);
+    assert.equal((await next.onSelectResult.wait()).ok, true);
+    g1.session.leave();
+    assert.equal(await left.wait(), 1);
+    assert.deepEqual(joins.values, []);
+  });
+
+  it('最初のレベルの読み込み中に選んだら、全員宛ての level_load を待って参加する', async () => {
+    const joins = recorder();
+    const { h, guests: [g1], url } = await room(1, { onGuestJoin: (i, slot) => joins([i, slot]) });
+    h.session.startGame(9);
+    const state = gameState();
+    const net = h.session.net(() => state.source, TILE);
+    const late = await lateGuest(url, h, 'e');
+    late.session.selectCharacter(2);
+    assert.deepEqual(await late.onGameStart.wait(), [0, 777], '(レベルはまだ分からない)');
+    await sleep(50);
+    assert.deepEqual(late.onLevelLoad.values, []);
+    net.onLevelLoaded(state.map, () => {});
+    assert.equal(await late.onLevelLoad.wait(), 2);
+    late.session.sendLevelReady(2);
+    g1.session.sendLevelReady(2);
+    assert.deepEqual(await joins.wait(), [late.index, 2]);
+  });
+
+  it('endGame で予約を空にする', async () => {
+    const { h, url } = await playing();
+    const late = await lateGuest(url, h, 'f');
+    late.session.selectCharacter(2);
+    await late.onGameStart.wait();
+    h.session.endGame();
+    assert.equal(h.session.joiners.size, 0);
+    assert.equal(h.session.hostNet, null);
   });
 });
