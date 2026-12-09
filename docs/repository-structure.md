@@ -43,6 +43,8 @@ javascript-gauntlet/
 ├── CLAUDE.md
 ├── README.md                      # 英語(README.ja.md と相互リンク)
 ├── README.ja.md                   # [新規] 日本語版
+├── CHANGELOG.md                   # [新規] 変更履歴(英語。CHANGELOG.ja.md と相互リンク。Keep a Changelog 形式)
+├── CHANGELOG.ja.md                # [新規] 変更履歴の日本語版
 └── LICENSE
 ```
 
