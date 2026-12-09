@@ -18,7 +18,7 @@ const SCRIPTS = [
   'game/base.js', 'game/game.js', 'game/pubsub.js', 'game/key.js', 'game/math.js',
   'game/vendor/state-machine.js',
   'coop/config.js', 'coop/protocol.js', 'coop/lobby.js', 'coop/team-rules.js', 'coop/targeting.js', 'coop/collision.js', 'coop/camera.js', 'coop/spawn.js',
-  'coop/input-state.js', 'coop/join.js', 'coop/input-manager.js', 'coop/scoreboard-state.js',
+  'coop/input-state.js', 'coop/join.js', 'coop/input-manager.js', 'coop/scoreboard-state.js', 'coop/overlay.js', 'coop/perf.js',
   'coop/net.js', 'coop/cue-buffer.js', 'coop/snapshot-builder.js', 'coop/interpolator.js', 'coop/player-view-adapter.js',
   'gauntlet.js',
 ];
@@ -121,7 +121,7 @@ function monsterPixel(name) { return PIXEL.MONSTER | (MONSTER_INDEX[name] << 4);
  *   coop: Coop に足す・差し替えるもの(偽の LobbyView / HostSession / GuestSession / RELAY_URL など)
  * @returns {{ game: object, sandbox: object, input: object, audioLog: Array<[string, string]> }}
  *   audioLog: 音声の操作の記録([操作, 音声の id]。操作は play / stop / fade)
- *   input: 偽のキーボード・マウス・ゲームパッドの操作(keyDown / keyUp / mouseDown / blur / hide / setGamepad / removeGamepad)
+ *   input: 偽のキーボード・マウス・ゲームパッドの操作(keyDown / keyUp / mouseDown / blur / hide / show / setGamepad / removeGamepad)
  */
 function startGame(options) {
   const opts = options || {};
@@ -145,6 +145,7 @@ function startGame(options) {
     location: { search: opts.search || '', href: 'http://localhost:8000/index.html' + (opts.search || '') },
     URL,
     URLSearchParams,
+    performance,
     $: () => stub,
     Animator: function() { return stub; },
     CSSStyleSubject: function() { return stub; },
@@ -194,6 +195,10 @@ function startGame(options) {
     blur: () => windowTarget.dispatch('blur', {}),
     hide: () => {
       sandbox.document.hidden = true;
+      documentTarget.dispatch('visibilitychange', {});
+    },
+    show: () => {
+      sandbox.document.hidden = false;
       documentTarget.dispatch('visibilitychange', {});
     },
     setGamepad: (pad) => { pads[pad.index] = pad; },

@@ -17,7 +17,8 @@ describe('Coop.config', () => {
 
   it('通信の間隔は docs/architecture.md の死活確認のとおり', () => {
     assert.deepEqual(Object.assign({}, config.NET), { PING_INTERVAL_MS: 10000, RECEIVE_TIMEOUT_MS: 30000, REQUEST_TIMEOUT_MS: 10000,
-      LEVEL_READY_TIMEOUT_MS: 15000, SNAPSHOT_INTERVAL_FRAMES: 3, SLOW_SNAPSHOT_INTERVAL_FRAMES: 6 });
+      LEVEL_READY_TIMEOUT_MS: 15000, SNAPSHOT_INTERVAL_FRAMES: 3, SLOW_SNAPSHOT_INTERVAL_FRAMES: 6,
+      UNSTABLE_MS: 2000, PERF_PING_INTERVAL_MS: 5000, PERF_REPORT_MS: 60000 });
     assert.ok(Object.isFrozen(config.NET));
   });
 

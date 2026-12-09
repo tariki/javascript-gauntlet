@@ -156,7 +156,7 @@
 | `saveLevel`(`onplay` L385、`onwin` / `onlose` で Dungeon One に戻す) | 到達レベルを保存 | 保存しない(ゲストの到達レベルを上書きしない) |
 | `winlosefade`(L395-401) | 演出後、ローカルは `finish`、ホストは `backtolobby` | 演出後に `backtolobby` |
 | `onfinish`(L412-415)と `leave` / `backtolobby` の後始末 | ハイスコアの保存、全員の `leave()` | ハイスコアは保存しない。`PlayerViewAdapter` と補間バッファを捨てる |
-| `onquit` / ESC(L403-409) | ローカルは既存の `confirm()`、ホストは画面内の確認 → `leave`(部屋を閉じる)(段階4。段階3ではオンライン中の ESC を無視する) | 画面内の確認 → `leave`(`leave_room` を送る)(同上) |
+| `onquit` / ESC(L403-409) | ローカルは既存の `confirm()`、ホストは画面内の確認 → `leave`(部屋を閉じる)(段階4で実装: `onEscape` / `confirmLeave`、イベント `leaveroom`) | 画面内の確認 → `leave`(`leave_room` を送る)(同上) |
 | `onenterhelp` / ヘルプのキー | 4秒で自動再開。ホストは `help` Cue を記録し、再開(`onresume`)で `state: playing` | 自動再開せず、ヘルプのキーでも再開しない(ホストの `state: playing` で再開) |
 | `onJoinRequest` | ローカルは途中参加 | オンライン中(ホスト・ゲストとも)はローカルの途中参加を受け付けない |
 | `update`(L435-441) | シミュレーションを進める | 入力の送信と、ホストの Cue で足した FX・通知(EXTRA LIFE!)を進めるだけ(`updateGuest`) |
@@ -413,7 +413,7 @@ module.exports = [
 | 送信者 | 方法 | 間隔 | 応答がないとき |
 |---|---|---|---|
 | 中継サーバー | `ws` の `ping()`(WebSocket の制御フレーム) | 30秒 | 次の ping までに pong がなければ `terminate()`。ホストなら部屋を破棄、ゲストなら `peer_left` |
-| クライアント | JSON の `ping {t}` → `pong {t}` | 10秒 | 最後に何らかのメッセージ(pong・スナップショット・JSON)を受信してから30秒たったら「接続が切れました」 |
+| クライアント | JSON の `ping {t}` → `pong {t}` | 10秒 | 最後に何らかのメッセージ(pong・スナップショット・JSON)を受信してから30秒たったら「Connection lost」 |
 
 - 中継サーバーの判定は ping を送るときに前回の pong の有無を見るため、応答が途絶えてから切断まで最大約60秒かかる
 - クライアントの ping はクライアント〜中継サーバー間の往復遅延の測定(デバッグ表示)にも使う。中継サーバーが自分で `pong` を返すため、ホストまでの往復遅延と `LATENCY_MS` は含まれない
@@ -486,7 +486,7 @@ module.exports = [
 | ログ | 部屋の作成・破棄、接続数、エラーコードを1行ずつ標準出力に出す。表示名・部屋の中身は記録しない。IP アドレスはメモリ上の制限(接続数・部屋数・参加失敗の回数)にだけ使い、ログには出さない。部屋コード(参加の合言葉)はログに出るため、ログは公開しない |
 | 監視指標 | 60秒ごとに部屋数・接続数・送信バイト/秒をログに出す |
 | ヘルスチェック | HTTP `GET /healthz` に `200 ok` を返す |
-| 終了処理 | SIGTERM を受けたら新規接続を止め、全接続を閉じて終了する。再起動で全部屋が消えることは許容する(ゲストは「接続が切れました」) |
+| 終了処理 | SIGTERM を受けたら新規接続を止め、全接続を閉じて終了する。再起動で全部屋が消えることは許容する(ゲストは「Connection lost」) |
 | 想定外の例外 | ログに出して終了し、ホスティング先の自動再起動に任せる |
 
 ## パフォーマンス要件
@@ -504,6 +504,21 @@ module.exports = [
 | 中継サーバーの中継遅延 | サーバー内処理の p95 が 10ms 以内 | 統合テストで10部屋 × 4接続の疑似クライアントを20Hzで動かし、受信〜送信の時刻差を計測 | Node.js(devcontainer)。本番の PaaS でも1回確認する |
 
 - **計測の置き場所**: 描画回数・`update` 回数・rAF ごとの処理時間は `Game.Runner`(`src/client/js/game/game.js`)で測る。汎用エンジンを `Coop` に依存させないため、`Runner` は計測値を `game` に渡すだけにする: `Runner.update` で1回の rAF の `update` 回数を数え、既存の `updateStats(update時間, draw時間)`(`game.js:56`、`:80`)の末尾で、`this.game.onstats` が定義されていれば `onstats(update時間, draw時間, update回数)` を呼ぶ。`gauntlet.js` の `game.onstats` は `DEBUG.PERF` のときだけ集計モジュール `Coop.Perf`(`src/client/js/coop/perf.js`)に値を渡す。`js/game/game.js` を変更したら `npm run build:assets` で `js/game.js` を再生成する。スナップショットの生成時間と入力反映の遅延は `HostSession` / `GuestSession` 側で計り、同じく `Coop.Perf` に渡す
+- **計測の実装**(段階4。`.steering/20261209-online-controls/`):
+  - `Game.Runner.timestamp` は `performance.now()`(あれば)にした(1ms 未満の処理時間を測るため)
+  - `Coop.Perf` は型付き配列に値を貯め、1分(`config.NET.PERF_REPORT_MS`)ごとに `[perf] <mode> {...}` をコンソールへ出す。出す値は次のとおり
+    - `drawsPerSecond` / `updatesPerSecond`
+    - `frameP95` / `frameMax`、`byUpdates`(rAF の処理時間を update の回数ごとに)
+    - `snapshotAverage` / `snapshotMax`
+    - `inputP95` / `inputMax` / `inputCount`(入力反映は100回分たまるまで次の1分に持ち越す)
+    - `rttMedian`
+  - ゲストは自分のスロットの `ackSeq` だけを見る
+  - `perf_ping` は5秒(`config.NET.PERF_PING_INTERVAL_MS`)ごとに送る。ホストは `perf_pong` を `?perf=1` でなくても返す
+- **測定結果**(2026-12-09、devcontainer のヘッドレス Chromium、ホスト・ゲストとも同じマシン、Dungeon Two、2人):
+  - `relay:slow`(往復 154ms): 入力反映 p95 282ms(基準 354ms)、最大 301ms(100回)
+  - `LATENCY_MS=125`(往復 254ms): p95 369ms(基準 454ms)、最大 379ms
+  - ホスト: 描画 60回/秒、rAF の処理時間 p95 0.6ms、スナップショットの生成は平均 0.06ms
+  - 性能要件の「一般的なノートPC・4人・Dungeon Five 以降」での測定は未実施(人手で行う)
 - PRD の KPI「参加までの時間(60秒)」はストップウォッチによる手動測定で、手順は機能設計書の「KPI の測定手順」にある。本書の「部屋への参加の応答(p95 2秒)」はその一部(サーバー側)である
 - ブラウザの開発者ツールのネットワーク速度制限は WebSocket に効かない場合があるため、遅延の再現には中継サーバーの `LATENCY_MS` を使う(OS の遅延ツールを使ってもよい)
 
@@ -533,7 +548,7 @@ module.exports = [
 | バイナリの種別と長さ | ゲストは INPUT(3バイト)のみ、ホストは SNAPSHOT のみ | 中継サーバー |
 | 送信レート | 1接続あたりトークンバケット(毎秒120、最大240まで蓄積)。超過で切断 | 中継サーバー |
 | 部屋に入らない接続 | 接続から10秒以内に `create_room` / `join_room` がなければ切断。部屋を出た後(`leave_room`・部屋が閉じた後)も、部屋に入らないまま10〜20秒たったら切断する(確認は10秒ごと) | 中継サーバー |
-| 接続数 | 全体 `MAX_CONNECTIONS`、IPアドレスごと `MAX_CONNECTIONS_PER_IP`。超えた接続は WebSocket のハンドシェイクを HTTP 503 で拒否する(クライアントの表示は「サーバーが混み合っています。時間をおいて再度お試しください」) | 中継サーバー |
+| 接続数 | 全体 `MAX_CONNECTIONS`、IPアドレスごと `MAX_CONNECTIONS_PER_IP`。超えた接続は WebSocket のハンドシェイクを HTTP 503 で拒否する(クライアントの表示は「The server is busy. Please try again later」) | 中継サーバー |
 | 部屋数 | 全体 `MAX_ROOMS`(超えたら `ROOM_LIMIT`)、IPアドレスごと `MAX_ROOMS_PER_IP`(超えたら `ROOM_LIMIT`) | 中継サーバー |
 | 部屋コードの試行 | IPアドレスごとに `join_room` の失敗は1分あたり20回まで。上限に達した IP からの `join_room` は、部屋を探さずに(正しいコードでも)`RATE_LIMITED` を返して切断する(接続し直しても1分間は同じ) | 中継サーバー |
 | 接続元 IP | `TRUSTED_PROXY_HOPS` に従って決める(上記の設定)。値が不正・ヘッダが短い場合は TCP の接続元アドレスを使う | 中継サーバー |
@@ -665,4 +680,4 @@ module.exports = [
 | 既存コードの変更量 | ゲストモードの差し替え点が多い。変更のたびに1人プレイの回帰確認が必要 | 継続 |
 | ホストの描画停止 | ホストのタブが背面のときだけでなく、ブラウザのウィンドウが他のウィンドウに完全に隠れたときも、Chrome は rAF を止めることがある。その間は全員のゲームが止まる(PRD の前提と同じ扱い)。ホストへの注意表示の文言に「ウィンドウを隠さない」も含める | フェーズ2の実装時 |
 | Firefox / Safari の性能 | 性能要件の測定環境は Chrome のみ。Firefox / Safari は動作確認だけで、フレームレートは未測定 | フェーズ2のテストプレイで1回ずつ測る |
-| TCP の先頭ブロッキング | WebSocket は TCP のため、パケットが1つ失われると後続のスナップショットもまとめて遅れる。Wi-Fi などの損失がある回線では、一時的に補間が止まって静止する(250ms で静止、2秒で「通信が不安定です」) | フェーズ2のテストプレイで頻度を確認 |
+| TCP の先頭ブロッキング | WebSocket は TCP のため、パケットが1つ失われると後続のスナップショットもまとめて遅れる。Wi-Fi などの損失がある回線では、一時的に補間が止まって静止する(250ms で静止、2秒で「Connection is unstable」) | フェーズ2のテストプレイで頻度を確認 |

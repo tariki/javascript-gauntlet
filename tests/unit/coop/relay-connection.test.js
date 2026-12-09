@@ -142,7 +142,7 @@ describe('Coop.RelayConnection', () => {
       const { conn, socket } = await opened();
       const p = conn.request({ type: 'join_room' }, 'room_joined');
       socket.serverSend({ type: 'error', code: 'ROOM_FULL', message: 'full' });
-      await assert.rejects(p, { code: 'ROOM_FULL', message: 'この部屋は満員です(4/4)' });
+      await assert.rejects(p, { code: 'ROOM_FULL', message: 'This room is full (4/4)' });
       socket.serverSend({ type: 'room_joined' });   // (処理は外れている)
     });
 

@@ -153,7 +153,7 @@ describe('gauntlet.js(オンラインのロビー)', () => {
     session.reject(Object.assign(new Error('x'), { code: 'ROOM_FULL' }));
     await flush();
     assert.equal(game.current, 'joining');
-    assert.deepEqual(view.last('formState'), ['formState', false, 'この部屋は満員です(4/4)']);
+    assert.deepEqual(view.last('formState'), ['formState', false, 'This room is full (4/4)']);
 
     pressKey(env, 'RETURN');
     sessions.created[1].reject(Object.assign(new Error('x'), { code: 'CONNECTION_FAILED' }));
@@ -214,14 +214,14 @@ describe('gauntlet.js(オンラインのロビー)', () => {
 
     session.options.onClosed('host_left');
     assert.equal(game.current, 'disconnected');
-    assert.deepEqual(view.last('message'), ['message', 'ホストが退出しました']);
+    assert.deepEqual(view.last('message'), ['message', 'The host has left']);
     assert.equal(game.online.session, null);
     session.options.onLobbyState(state);   // (閉じた後に届いたものは無視する)
     pressKey(env, 'RETURN');
     assert.equal(game.current, 'menu');
   });
 
-  it('ロビーで接続が切れたら「接続が切れました」。OK ボタンでメニューへ', async () => {
+  it('ロビーで接続が切れたら「Connection lost」。OK ボタンでメニューへ', async () => {
     const env = setup();
     pressKey(env, 'H');
     pressKey(env, 'RETURN');
@@ -229,7 +229,7 @@ describe('gauntlet.js(オンラインのロビー)', () => {
     session.resolve({ code: 'K7MPQ2' });
     await flush();
     session.options.onClosed('connection_lost');
-    assert.deepEqual(env.view().last('message'), ['message', '接続が切れました']);
+    assert.deepEqual(env.view().last('message'), ['message', 'Connection lost']);
     env.view().callbacks.ok();
     assert.equal(env.game.current, 'menu');
   });

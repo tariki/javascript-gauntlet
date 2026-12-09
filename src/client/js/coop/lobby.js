@@ -20,12 +20,12 @@
 
   /** クライアント側の文言(中継サーバーのエラーは Protocol.ERROR_TEXT) */
   const MESSAGE = Object.freeze({
-    CONNECTION_FAILED: 'サーバーに接続できません。時間をおいて再度お試しください',
-    CONNECTION_LOST: '接続が切れました',
-    HOST_LEFT: 'ホストが退出しました',
-    IDLE: '部屋の有効期限が切れました',
-    TAKEN: 'そのキャラクターは選択済みです',
-    INVALID_CODE: '部屋コードは6文字の英数字です',
+    CONNECTION_FAILED: 'Cannot connect to the server. Please try again later',
+    CONNECTION_LOST: 'Connection lost',
+    HOST_LEFT: 'The host has left',
+    IDLE: 'The room has expired',
+    TAKEN: 'That character is already taken',
+    INVALID_CODE: 'The room code is 6 letters or digits',
     COPY_MANUALLY: 'PRESS CTRL+C (CMD+C) TO COPY THE URL',
   });
 
@@ -36,7 +36,7 @@
     connection_lost: MESSAGE.CONNECTION_LOST,
   });
 
-  /** @returns {string} 閉じた理由の文言(知らない理由は「接続が切れました」) */
+  /** @returns {string} 閉じた理由の文言(知らない理由は「Connection lost」) */
   function closedText(reason) {
     return Object.prototype.hasOwnProperty.call(CLOSED_TEXT, reason) ? CLOSED_TEXT[reason] : MESSAGE.CONNECTION_LOST;
   }
@@ -163,7 +163,7 @@
    */
   function noticeText(kind, name, slot) {
     const who = name || `Player ${slot + 1}`;
-    return kind === 'joined' ? `${who}が参加しました` : `${who}が退出しました`;
+    return kind === 'joined' ? `${who} joined` : `${who} left`;
   }
 
   /**

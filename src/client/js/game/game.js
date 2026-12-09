@@ -33,7 +33,7 @@ Game = {
       return this.game;
     },
 
-    timestamp: function() { return new Date().getTime(); },
+    timestamp: function() { return (window.performance && performance.now) ? performance.now() : new Date().getTime(); }, // (sub-millisecond when possible - for the ?perf=1 measurements)
 
     start: function() {
 
@@ -64,9 +64,11 @@ Game = {
     },
 
     update: function(dt) {
+      this.updates = 0; // (the number of updates in this animation frame - for game.onstats)
       while (dt >= this.dstep) {
         this.game.update(this.frame);
         this.frame = this.frame + 1;
+        this.updates = this.updates + 1;
         dt = dt - this.dstep;
       }
       return dt;
@@ -114,6 +116,8 @@ Game = {
         this.stats.extra.update = update ? Math.max(1, update) : this.stats.extra.update;
         this.stats.extra.draw   = draw   ? Math.max(1, draw)   : this.stats.extra.draw;
       }
+      if (this.game.onstats)
+        this.game.onstats(update, draw, this.updates); // (a game may measure its frames - e.g. gauntlet's ?perf=1)
     },
 
     drawStats: function() {

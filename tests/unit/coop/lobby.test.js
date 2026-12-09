@@ -167,16 +167,16 @@ describe('Coop.Lobby', () => {
   });
 
   it('noticeText は参加・退出の文言(名前がなければ Player N)', () => {
-    assert.equal(Lobby.noticeText('joined', 'ゆうこ', 1), 'ゆうこが参加しました');
-    assert.equal(Lobby.noticeText('left', '<b>x</b>', 2), '<b>x</b>が退出しました');
-    assert.equal(Lobby.noticeText('left', undefined, 2), 'Player 3が退出しました');
+    assert.equal(Lobby.noticeText('joined', 'ゆうこ', 1), 'ゆうこ joined');
+    assert.equal(Lobby.noticeText('left', '<b>x</b>', 2), '<b>x</b> left');
+    assert.equal(Lobby.noticeText('left', undefined, 2), 'Player 3 left');
   });
 
-  it('closedText は理由ごとの文言(知らない理由は接続が切れました)', () => {
-    assert.equal(Lobby.closedText('host_left'), 'ホストが退出しました');
-    assert.equal(Lobby.closedText('idle'), '部屋の有効期限が切れました');
-    assert.equal(Lobby.closedText('connection_lost'), '接続が切れました');
-    assert.equal(Lobby.closedText('toString'), '接続が切れました');
-    assert.equal(Lobby.closedText(undefined), '接続が切れました');
+  it('closedText は理由ごとの文言(知らない理由はConnection lost)', () => {
+    assert.equal(Lobby.closedText('host_left'), 'The host has left');
+    assert.equal(Lobby.closedText('idle'), 'The room has expired');
+    assert.equal(Lobby.closedText('connection_lost'), 'Connection lost');
+    assert.equal(Lobby.closedText('toString'), 'Connection lost');
+    assert.equal(Lobby.closedText(undefined), 'Connection lost');
   });
 });

@@ -87,6 +87,7 @@ javascript-gauntlet/
 | `scoreboard-state.js` | プレゼンテーション | ○ | スコアボードの枠の状態(`slotState`: 未参加・参加中・観戦中と、画面の種類 menu / local / online から決める)、状態ごとのクラスと文言(`VIEW`)、一定フレームだけ表示する通知(`Notice`)。DOM への反映は `gauntlet.js` の `Scoreboard` |
 | `player-view-adapter.js` | プレゼンテーション | ○ | ゲスト用。`PlayerView` を既存の `Scoreboard` / `Render.player` が読める形に包む。スロットごとの作業用キャンバスは、コンストラクタで受け取った生成関数で作る(`gauntlet.js` は `Game.createCanvas` を渡す。`document` に直接依存しない) |
 | `perf.js` | 計測 | ○ | `Coop.Perf`: `?perf=1` のときだけ使う集計(1秒ごとの描画回数・`update` 回数、rAF ごとの処理時間の p95、スナップショットの生成時間、入力反映の遅延)。値は `gauntlet.js` の `game.onstats` とセッションから受け取る |
+| `overlay.js` | プレゼンテーション | ○ | `Coop.Overlay`: オンラインのゲーム画面の重ね表示の判定(ESC の確認 > ホスト非表示 > 通信不安定の優先順と文言、ホストへの注意の文言、スナップショットの途絶 `stalled`)。DOM への反映は `gauntlet.js` |
 | `input-manager.js` | 入力 | × | `InputManager`: キーボード2スキーム・Gamepad API・リモート入力(ホストが受けたゲストの INPUT)の管理と、ゲストが送る自分の入力(`localFlags`)。リモート入力の部分は偽のイベントで単体テストする(`tests/unit/coop/input-manager.test.js`。カバレッジの集計からは除く) |
 | `host-session.js` | ネットワーク | × | `HostSession`: 部屋作成、ロビーの判定(`LobbyRoom`)と `lobby_state` の配信、ゲームの開始・レベルの待ち合わせ・スナップショット送信(`HostNet`)・INPUT の受信・ゲーム中の退出。WebSocket を注入し、本物の中継サーバーで統合テストする(`tests/integration/lobby.test.js` / `game-sync.test.js`。カバレッジの集計からは除く) |
 | `guest-session.js` | ネットワーク | × | `GuestSession`: 部屋参加、キャラクター選択の送信、`lobby_state` の受信、`game_start` / `level_load` の受信、`level_ready`・入力の送信、スナップショットの受信(静的エンティティの表と `Interpolator`)。テストは `host-session.js` と同じ |
@@ -107,7 +108,7 @@ javascript-gauntlet/
 | `host-session.js` | `Coop.HostSession` | `guest-session.js` | `Coop.GuestSession` |
 | `lobby-view.js` | `Coop.LobbyView` | `join.js` | `Coop.Join` |
 | `scoreboard-state.js` | `Coop.ScoreboardState` | `lobby.js` | `Coop.Lobby` |
-| `relay-connection.js` | `Coop.RelayConnection` | | |
+| `relay-connection.js` | `Coop.RelayConnection` | `overlay.js` | `Coop.Overlay` |
 
 **モジュール形式**: `docs/architecture.md` の「モジュール形式」に従う(ブラウザでは `Coop.*`、Node.js では `module.exports`)。
 
@@ -144,6 +145,7 @@ javascript-gauntlet/
 <script src="js/coop/perf.js?v=2"></script>
 <script src="js/coop/input-manager.js?v=2"></script>
 <script src="js/coop/scoreboard-state.js?v=2"></script>
+<script src="js/coop/overlay.js?v=2"></script>
 <script src="js/coop/host-session.js?v=2"></script>
 <script src="js/coop/guest-session.js?v=2"></script>
 <script src="js/coop/lobby-view.js?v=2"></script>

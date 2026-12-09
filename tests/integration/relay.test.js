@@ -92,7 +92,7 @@ describe('中継サーバー(統合)', { timeout: 15000 }, () => {
     assert.equal(missing.joined.code, ERROR.ROOM_NOT_FOUND);
     for (let n = 0; n < 3; n++) await joinRoom(url, code);
     const full = await joinRoom(url, code);
-    assert.deepEqual(full.joined, { type: 'error', code: ERROR.ROOM_FULL, message: 'この部屋は満員です(4/4)' });
+    assert.deepEqual(full.joined, { type: 'error', code: ERROR.ROOM_FULL, message: 'This room is full (4/4)' });
     const old = await open(url);
     old.send({ type: 'join_room', code, protocolVersion: PROTOCOL_VERSION + 1 });
     assert.equal((await old.next('error')).code, ERROR.VERSION_MISMATCH);

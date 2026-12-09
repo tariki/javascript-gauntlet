@@ -236,7 +236,7 @@ type Cue =
   | { kind: 'extraLife' }
   | { kind: 'help', nlevel: number }            // ヘルプ表示の開始(ヘルプ文はゲストも cfg.levels から引く)
   | { kind: 'state', state: 'playing' | 'lost' | 'won' }   // loading と help は state では送らない(下記)
-  | { kind: 'notice', notice: 'left' | 'joined', slot: number };  // 「[名前]が退出しました」等。名前はゲストが保持する表(下記)から引く
+  | { kind: 'notice', notice: 'left' | 'joined', slot: number };  // 「[name] left」等。名前はゲストが保持する表(下記)から引く
 // ホストのタブの表示/非表示は、スナップショットが止まるため Cue ではなく JSON の host_visibility で送る
 ```
 
@@ -1037,9 +1037,9 @@ sequenceDiagram
 - **ゲスト切断**: 中継サーバーがホストに `peer_left {index}` を通知 → ホストは `leavePlayer(slot)` → そのキャラクターはマップから消え(`unoccupy`)、スロットが空く。チーム残機は変化しない。InputManager はそのピアの入力を離した状態にする
   - 離脱者が出口アニメーション中なら、UC3 の 6 のとおり完了扱いにする
   - 離脱後、残りの参加者が全員観戦中ならゲームオーバーにする(TeamRules が判定)
-  - 全員に `notice {left, slot}` の Cue を送る(「[名前]が退出しました」を2秒表示)
-- **ゲームが始まらない部屋の自動終了**: ゲームが一度も始まらないまま30分(`ROOM_IDLE_MINUTES`)たった部屋は、中継サーバーが閉じる。ホストと全ゲストに `room_closed {reason: 'idle'}` を送り、「部屋の有効期限が切れました」を表示して OK でタイトルへ戻す
-- **ホスト切断**: 中継サーバーが全ゲストに `room_closed {reason: 'host_left'}` を通知して部屋を破棄 → ゲストは「ホストが退出しました」を表示し、OKでタイトルへ
+  - 全員に `notice {left, slot}` の Cue を送る(「[name] left」を2秒表示)
+- **ゲームが始まらない部屋の自動終了**: ゲームが一度も始まらないまま30分(`ROOM_IDLE_MINUTES`)たった部屋は、中継サーバーが閉じる。ホストと全ゲストに `room_closed {reason: 'idle'}` を送り、「The room has expired」を表示して OK でタイトルへ戻す
+- **ホスト切断**: 中継サーバーが全ゲストに `room_closed {reason: 'host_left'}` を通知して部屋を破棄 → ゲストは「The host has left」を表示し、OKでタイトルへ
 - **ホストが ESC で部屋を閉じる**: ホストが `leave_room` を送り、中継サーバーは全ゲストに `room_closed {reason: 'host_left'}` を通知する(ホスト切断と同じ扱い)
 
 ### UC6: レベル読み込みの待ち合わせ(フェーズ2)
@@ -1063,7 +1063,10 @@ sequenceDiagram
 - 部屋に接続しているゲスト全員(0〜3人。0人なら待たずに開始)の `level_ready` が揃う、または15秒経過するまで loading のまま待つ。待っている間に切断したゲストは待つ対象から外す
 - 15秒待っても揃わない場合は開始する。間に合わなかったゲストは、画像の読み込みが終わるまで読み込み中の表示を続ける
 - ゲストは、自分が読み込んだレベルと `nlevel` が一致しないスナップショットを捨てる
-- ホスト・ゲストとも、レベル開始時に次のレベルの画像を先読みする(待ち時間を短くする)(段階4。段階3では先読みしない)
+- ホスト・ゲストとも、レベル開始時に次のレベルの画像を先読みする(待ち時間を短くする)(段階4で実装: `onplay` の `preloadNextLevel`。ローカルも同じ)
+  - `loadLevelImage` は、読み込みが終わってから `level.source` を設定する(`Map` が画素を読むため)
+  - 先読みの途中で次のレベルへ進んだら、同じ読み込みの完了を待つ
+  - 読み込みに失敗したら、待っている読み込みがあれば1秒後にやり直す。先読みだけなら捨てる(次の読み込みで読み直す)
 - ゲストは画像の読み込み中に `state: playing` の Cue を受けたら、読み込みが終わったところで `play` する
 
 ## 画面遷移図
@@ -1126,12 +1129,19 @@ state-machine.js は遷移先を「イベント × 遷移元」ごとに1つし�
 - **ゲストの状態**は、ホストから受け取る `game_start` / `level_load` と `state` / `help` Cue に従って遷移する(「Snapshot」節の表)。遷移できないイベント(順序の乱れ)は `fsm.can(event)` で確認して無視する。ゲストでは state-machine のエラー処理(`cfg.state.error`)を例外ではなくログ出力に差し替え、ゲームループを止めない
 - **ESC の扱い**:
   - ローカル: 既存どおり `confirm('Quit Game?')` で確認してメニューへ
-  - ホスト: `confirm()` はゲームループを止めて全員が固まるため使わない。ゲーム画面内に「部屋を閉じますか? (Y/N)」を重ねて表示し、その間もゲームは進行する。Y で部屋を閉じてメニューへ(全ゲストは `disconnected`)
-  - ゲスト: 同様に画面内で「退出しますか? (Y/N)」を表示し、Y で `leave_room` してメニューへ
+  - ホスト: `confirm()` はゲームループを止めて全員が固まるため使わない。ゲーム画面内に「Close the room? (Y/N)」を重ねて表示し、その間もゲームは進行する。Y で部屋を閉じてメニューへ(全ゲストは `disconnected`)
+  - ゲスト: 同様に画面内で「Leave the game? (Y/N)」を表示し、Y で `leave_room` してメニューへ
 - **help 状態**: ヘルプ表示中は既存どおりゲームが一時停止する(4秒で自動再開)。オンラインでは `help` Cue(停止)と `state: playing` Cue(再開)で全員が同時に停止・再開する
   - ローカル: 既存どおり ESC / Enter / Space(キーを離したとき)で再開できる(`gauntlet.js:262-264`)
   - オンライン(ホスト・ゲストとも): 既存の3つのキーバインドは無効にし、4秒の自動再開だけにする(1人のキー操作で全員を再開させない)。ESC は確認のオーバーレイを開く
-- **ホストのタブが背面になったとき**: ブラウザが描画ループを止めるため全員のゲームが止まる(PRD 前提)。ホストは `document.visibilitychange` を検知して `host_visibility {hidden}` を JSON で全ゲストに送る(スナップショットは止まっているため Cue ではなく JSON で送る)。ゲストは「ホストの画面が非表示です」を表示し、`hidden: false` を受けたら消す。ホストの画面には常時「このタブを前面に保ち、ウィンドウを隠さないでください」を小さく表示する(ウィンドウが他のウィンドウに完全に隠れても、ブラウザが描画を止めることがある)
+- **段階4の実装**(`.steering/20261209-online-controls/`):
+  - ESC(`starting` / `loading` / `playing` / `help` / `lost` / `won`)は `onEscape` で処理する。ローカルは既存どおり(`playing` で `quit`、`help` で再開)
+  - オンラインでは確認(`online.confirm`)を開く。もう一度 ESC か N で閉じ、Y でセッションを閉じてから(`leaveOnline`。ホストは `close`、ゲストは `leave`)、新しいイベント `leaveroom`(→ `menu`)。順序が逆だと、メニューの BGM を流した後に `leaveGame` が BGM を止めてしまう
+  - 確認はゲームの終わり(`leaveGame`)で閉じる
+  - オンラインのヘルプは Enter / Space で再開しない(`resumeHelpByKey`)
+  - ホストは `visibilitychange` で `HostSession.setHidden` を呼ぶ。ゲーム中だけ `host_visibility` を送り、途中参加のゲストにも非表示中なら送る
+  - ゲストは表示に戻ったとき、通信不安定の時計を数え直す(戻った直後に「Connection is unstable」を出さない)
+- **ホストのタブが背面になったとき**: ブラウザが描画ループを止めるため全員のゲームが止まる(PRD 前提)。ホストは `document.visibilitychange` を検知して `host_visibility {hidden}` を JSON で全ゲストに送る(スナップショットは止まっているため Cue ではなく JSON で送る)。ゲストは「The host's screen is hidden」を表示し、`hidden: false` を受けたら消す。ホストの画面には常時「Keep this tab in front and its window visible」を小さく表示する(ウィンドウが他のウィンドウに完全に隠れても、ブラウザが描画を止めることがある)
 
 ## API設計(中継サーバー、フェーズ2)
 
@@ -1181,7 +1191,7 @@ WebSocket エンドポイント: `wss://<relay-host>/ws`
 - ゲストは、`from` がホスト(0)でないメッセージを捨てる
 
 **中継サーバーの細かな扱い**(実装で決めたもの):
-- `leave_room` の後も WebSocket の接続は残る(同じ接続で別の部屋を作る・参加できる)。部屋が `room_closed` で閉じたときも同じ。ただし部屋に入らないまま10〜20秒たつと切断する(クライアントは `room_closed` を表示した後の切断を「接続が切れました」として扱わない)
+- `leave_room` の後も WebSocket の接続は残る(同じ接続で別の部屋を作る・参加できる)。部屋が `room_closed` で閉じたときも同じ。ただし部屋に入らないまま10〜20秒たつと切断する(クライアントは `room_closed` を表示した後の切断を「Connection lost」として扱わない)
 - 部屋が閉じた直後に届いた、その部屋宛ての `relay`・バイナリ(`room_closed` の前に送られていた INPUT など)は黙って捨てる。一度も部屋に入っていない接続からのものは `INVALID_MESSAGE`
 - 違反(`INVALID_MESSAGE` / `RATE_LIMITED`)で切断するときは、相手の close を待たずにすぐ部屋から外す(ホストなら部屋を閉じる)
 - 形式に合わない部屋コード(`0` / `O` を含むなど)は `ROOM_NOT_FOUND`。`ROOM_NOT_FOUND` / `ROOM_FULL` / `VERSION_MISMATCH` を部屋への参加の失敗として IP ごとに数える
@@ -1193,13 +1203,13 @@ WebSocket エンドポイント: `wss://<relay-host>/ws`
 
 | code | 条件 | ユーザーへの表示 |
 |---|---|---|
-| `ROOM_NOT_FOUND` | 存在しない部屋コード | 「部屋が見つかりません。コードを確認してください」 |
-| `ROOM_FULL` | 4人参加済み | 「この部屋は満員です(4/4)」 |
-| `ROOM_LIMIT` | 同時部屋数の上限(`MAX_ROOMS`)、または同じIPアドレスから作れる部屋数の上限(`MAX_ROOMS_PER_IP`)に達している | 「サーバーが混み合っています。時間をおいて再度お試しください」 |
-| `VERSION_MISMATCH` | `protocolVersion` が部屋と異なる | 「ゲームのバージョンが異なります。ページを再読み込みしてください」 |
-| (エラーコードなし) | 接続数の上限(全体 `MAX_CONNECTIONS`、IP ごと `MAX_CONNECTIONS_PER_IP`)。WebSocket の接続時に HTTP 503 で拒否される | 「サーバーが混み合っています。時間をおいて再度お試しください」 |
-| `INVALID_MESSAGE` | 形式不正・サイズ上限超過・許可されない宛先や種別 | (接続を切断。表示は「通信エラーが発生しました」) |
-| `RATE_LIMITED` | 送信レート上限超過、または同じIPアドレスからの部屋への参加の失敗が1分あたり20回を超えた | (接続を切断。表示は「通信エラーが発生しました」) |
+| `ROOM_NOT_FOUND` | 存在しない部屋コード | 「Room not found. Please check the code」 |
+| `ROOM_FULL` | 4人参加済み | 「This room is full (4/4)」 |
+| `ROOM_LIMIT` | 同時部屋数の上限(`MAX_ROOMS`)、または同じIPアドレスから作れる部屋数の上限(`MAX_ROOMS_PER_IP`)に達している | 「The server is busy. Please try again later」 |
+| `VERSION_MISMATCH` | `protocolVersion` が部屋と異なる | 「The game version is different. Please reload the page」 |
+| (エラーコードなし) | 接続数の上限(全体 `MAX_CONNECTIONS`、IP ごと `MAX_CONNECTIONS_PER_IP`)。WebSocket の接続時に HTTP 503 で拒否される | 「The server is busy. Please try again later」 |
+| `INVALID_MESSAGE` | 形式不正・サイズ上限超過・許可されない宛先や種別 | (接続を切断。表示は「A communication error occurred」) |
+| `RATE_LIMITED` | 送信レート上限超過、または同じIPアドレスからの部屋への参加の失敗が1分あたり20回を超えた | (接続を切断。表示は「A communication error occurred」) |
 
 ## アルゴリズム設計
 
@@ -1318,7 +1328,9 @@ while team.lives > 0 and 観戦中のプレイヤーがいる and 操作可能�
 - スプライト(sx, sy)は補間せず新しい方(B)の値を使う
 - 2つの間が30フレームを超える場合も補間しない(B の値を使う)
 - **実装**(`Coop.Interpolator`): 遅延は「基本6フレーム(受信間隔が6フレーム以上なら9)+ 直近20件の到着の揺らぎ(フレーム単位で四捨五入)の最大値(上限3)」。描画時刻は戻さず、最新を超えない。Cue は描画時刻がそのスナップショットの `tick` に達したときに渡し、リングバッファ(16件)から上書きされるものとレベルの切り替えで捨てるものは `stale` として渡す
-- 250ms以上新しいスナップショットが届かない場合は最後の状態で静止させ、2秒届かなければ「通信が不安定です」を表示する(ホストのタブが非表示の通知を受けている間は表示しない)
+- 250ms以上新しいスナップショットが届かない場合は最後の状態で静止させ、2秒届かなければ「Connection is unstable」を表示する(ホストのタブが非表示の通知を受けている間は表示しない)
+  - 段階4の実装: `GuestSession.stalled()` は、最後のスナップショットから(まだなければ `level_load` から)2秒(`config.NET.UNSTABLE_MS`)以上たったとき真になる
+  - 表示するのは `playing` / `help` の間だけ。`loading` ではホストが他のゲストの読み込みを待つ間(最大15秒)スナップショットを送らないため、表示しない
 - 補間は使い回しのバッファで行い、フレームごとに配列・オブジェクトを生成しない
 
 ## UI設計
@@ -1351,7 +1363,7 @@ while team.lives > 0 and 観戦中のプレイヤーがいる and 操作可能�
 ```
 
 - 招待URLから開いた場合は部屋コードが入力済み
-- 部屋コードは入力時に大文字へ変換し、`^[2-9A-HJKMNP-Z]{6}$` に合わない場合は「部屋コードは6文字の英数字です」と表示する
+- 部屋コードは入力時に大文字へ変換し、`^[2-9A-HJKMNP-Z]{6}$` に合わない場合は「The room code is 6 letters or digits」と表示する
 - 表示名は前回の値(localStorage)を初期値にする
 - 部屋を作る(H)ときも同じ画面を使い、部屋コードの欄を出さない(見出しは HOST AN ONLINE GAME、ボタンは [HOST])
 - Enter で送信、ESC で戻る。送信中は「CONNECTING...」を表示し、二重に送らない。IME の変換の確定・取り消しの Enter / ESC は送信・戻るにしない
@@ -1385,15 +1397,15 @@ while team.lives > 0 and 観戦中のプレイヤーがいる and 操作可能�
 
 | 表示 | 条件 | 文言 |
 |---|---|---|
-| 確認(ホスト) | ESC | 「部屋を閉じますか? (Y/N)」 |
-| 確認(ゲスト) | ESC | 「退出しますか? (Y/N)」 |
-| 通信不安定 | スナップショットが2秒届かない | 「通信が不安定です」 |
-| ホスト非表示 | `host_visibility {hidden: true}` | 「ホストの画面が非表示です」 |
-| 退出通知 | `notice {left}` | 「[名前]が退出しました」(2秒) |
-| 参加通知 | `notice {joined}`(途中参加の `joinPlayer` 完了時) | 「[名前]が参加しました」(2秒) |
+| 確認(ホスト) | ESC | 「Close the room? (Y/N)」 |
+| 確認(ゲスト) | ESC | 「Leave the game? (Y/N)」 |
+| 通信不安定 | スナップショットが2秒届かない | 「Connection is unstable」 |
+| ホスト非表示 | `host_visibility {hidden: true}` | 「The host's screen is hidden」 |
+| 退出通知 | `notice {left}` | 「[name] left」(2秒) |
+| 参加通知 | `notice {joined}`(途中参加の `joinPlayer` 完了時) | 「[name] joined」(2秒) |
 | 残機増加 | `EXTRA_LIFE` | 「EXTRA LIFE!」(画面中央、2秒) |
-| ホストへの注意 | ホストのゲーム中は常時 | 「このタブを前面に保ち、ウィンドウを隠さないでください」(画面端に小さく) |
-| 切断(disconnected) | ホスト退出・接続断・部屋の自動終了 | 「ホストが退出しました」/「接続が切れました」/「部屋の有効期限が切れました」+ [OK] |
+| ホストへの注意 | ホストのゲーム中は常時 | 「Keep this tab in front and its window visible」(画面端に小さく) |
+| 切断(disconnected) | ホスト退出・接続断・部屋の自動終了 | 「The host has left」/「Connection lost」/「The room has expired」+ [OK] |
 
 ### スコアボード
 
@@ -1408,6 +1420,13 @@ while team.lives > 0 and 観戦中のプレイヤーがいる and 操作可能�
 | 鍵・ポーション | 既存 | アイコン個数 |
 | 状態 | 新規(`.status`。「Scoreboard」節の表) | 未参加:「PRESS START」(ローカル)/「WAITING」(オンライン)、観戦中:「SPECTATING」 |
 | チーム残機 | 新規(レベル名の下、`#lives`) | `images/life.png` × 残機数(最大9) |
+
+- **段階4の実装(表示名)**:
+  - 各枠の `.name` の下に `.who` を置き、`Scoreboard.refreshNames(names)` で `textContent` を書く。名前はスロット → 名前の表(`online.names`)から引く
+  - 表示するのはオンライン(`#scoreboard.online`)の参加中・観戦中の枠だけ。オンラインでは枠の高さを 6.9em にする
+  - ローカルとゲームの後は `refreshNames(null)` で消す
+- **段階4の実装(重ね表示)**:
+  - `#overlay`(画面の上寄りの帯)と `#hostwarn`(画面下端に小さく)を置き、`Coop.Overlay` の判定を `refreshOverlay` で毎フレーム反映する(変わったときだけ `textContent` を書く)
 
 ### カラーコーディング
 
@@ -1472,16 +1491,16 @@ while team.lives > 0 and 観戦中のプレイヤーがいる and 操作可能�
 
 | エラー種別 | 処理 | ユーザーへの表示 |
 |-----------|------|-----------------|
-| 中継サーバーに接続できない | 部屋作成/参加を中止し、入力画面に表示(BACK でメニューへ) | 「サーバーに接続できません。時間をおいて再度お試しください」 |
-| 部屋が見つからない | 参加を中止し、入力画面に表示 | 「部屋が見つかりません。コードを確認してください」 |
-| 部屋が満員 | 参加を中止し、入力画面に表示 | 「この部屋は満員です(4/4)」 |
-| 部屋数の上限 | 部屋作成を中止し、入力画面に表示 | 「サーバーが混み合っています。時間をおいて再度お試しください」 |
-| バージョン違い | 参加を中止し、入力画面に表示 | 「ゲームのバージョンが異なります。ページを再読み込みしてください」 |
-| 選択したキャラクターが使用中 | 選択を取り消す | 「そのキャラクターは選択済みです」 |
-| ゲストの切断 | ホストで leavePlayer。ゲームは続行 | ホスト・他ゲスト: 「[名前]が退出しました」(2秒) |
-| ホストの切断 | 部屋を破棄、ゲストはゲーム終了 | 「ホストが退出しました」→ OKでタイトルへ |
-| スナップショット途絶(2秒以上) | 最後の状態で静止 | 「通信が不安定です」 |
-| WebSocket の想定外の切断・ping の応答なし(30秒) | ゲスト: ホスト切断と同じ扱い / ホスト: 部屋を閉じる | 「接続が切れました」 |
+| 中継サーバーに接続できない | 部屋作成/参加を中止し、入力画面に表示(BACK でメニューへ) | 「Cannot connect to the server. Please try again later」 |
+| 部屋が見つからない | 参加を中止し、入力画面に表示 | 「Room not found. Please check the code」 |
+| 部屋が満員 | 参加を中止し、入力画面に表示 | 「This room is full (4/4)」 |
+| 部屋数の上限 | 部屋作成を中止し、入力画面に表示 | 「The server is busy. Please try again later」 |
+| バージョン違い | 参加を中止し、入力画面に表示 | 「The game version is different. Please reload the page」 |
+| 選択したキャラクターが使用中 | 選択を取り消す | 「That character is already taken」 |
+| ゲストの切断 | ホストで leavePlayer。ゲームは続行 | ホスト・他ゲスト: 「[name] left」(2秒) |
+| ホストの切断 | 部屋を破棄、ゲストはゲーム終了 | 「The host has left」→ OKでタイトルへ |
+| スナップショット途絶(2秒以上) | 最後の状態で静止 | 「Connection is unstable」 |
+| WebSocket の想定外の切断・ping の応答なし(30秒) | ゲスト: ホスト切断と同じ扱い / ホスト: 部屋を閉じる | 「Connection lost」 |
 | レベル画像の読み込み失敗 | 既存どおり(読込中表示) | 既存の loading 表示 |
 | ゲームパッドの切断 | そのコントローラーのプレイヤーは入力なし扱い(離脱はしない) | なし |
 

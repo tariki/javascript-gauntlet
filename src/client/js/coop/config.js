@@ -36,6 +36,9 @@
       LEVEL_READY_TIMEOUT_MS: 15000,     // ホストがゲストのレベルの読み込み(level_ready)を待つ上限(UC6)
       SNAPSHOT_INTERVAL_FRAMES: 3,       // スナップショットの送信間隔(20Hz)
       SLOW_SNAPSHOT_INTERVAL_FRAMES: 6,  // 勝敗の演出中(lost / won)の送信間隔(10Hz)
+      UNSTABLE_MS: 2000,                 // ゲストにスナップショットがこの時間届かなければ「通信が不安定です」(機能設計書 A5)
+      PERF_PING_INTERVAL_MS: 5000,       // ?perf=1 のゲストがホストまでの往復遅延を測る間隔(perf_ping)
+      PERF_REPORT_MS: 60000,             // ?perf=1 の集計をコンソールに出す間隔(docs/architecture.md の性能要件は1分間)
     }),
     MAX_PLAYERS: 4,
   });

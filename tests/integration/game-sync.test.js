@@ -346,3 +346,106 @@ describe('途中参加(HostSession / GuestSession と中継サーバー)', { tim
     assert.equal(h.session.hostNet, null);
   });
 });
+
+describe('ホストのタブの表示と通信の途絶(HostSession / GuestSession と中継サーバー)', { timeout: 15000 }, () => {
+  it('ゲーム中の setHidden は全ゲストに host_visibility を送る(ロビーでは送らない)。途中参加のゲストにも伝える', async () => {
+    const vis = recorder();
+    const { h, guests: [g], url } = await room(1);
+    g.session.options.onHostVisibility = vis;
+    h.session.setHidden(true);   // (ロビー)
+    h.session.setHidden(false);
+    h.session.startGame(9);
+    const state = gameState();
+    const net = h.session.net(() => state.source, TILE);
+    net.onLevelLoaded(state.map, () => {});
+    g.session.sendLevelReady(2);
+    h.session.setHidden(true);
+    h.session.setHidden(true);   // (同じ値は送らない)
+    assert.equal(await vis.wait(), true);
+    assert.equal(g.session.hostHidden, true);
+    const late = await lateGuest(url, h, 'x');
+    late.session.selectCharacter(2);
+    await until(() => late.session.hostHidden);
+    h.session.setHidden(false);
+    await vis.wait((v) => v === false);
+    assert.deepEqual(vis.values, [true, false]);
+    h.session.endGame();
+    await until(() => !g.session.inGame);
+    assert.equal(g.session.lastSnapshotAt, null);
+  });
+
+  it('stalled: level_load から、またはスナップショットから2秒届かなければ真。ゲーム外は偽', async () => {
+    const { h, guests: [g] } = await room(1);
+    assert.equal(g.session.stalled(), false);
+    h.session.startGame(9);
+    const state = gameState();
+    const net = h.session.net(() => state.source, TILE);
+    g.clock = 1000;
+    net.onLevelLoaded(state.map, () => {});
+    await g.onLevelLoad.wait();
+    g.clock = 2999;
+    assert.equal(g.session.stalled(), false);
+    g.clock = 3000;
+    assert.equal(g.session.stalled(), true);
+    g.session.sendLevelReady(2);
+    net.afterDraw(0);
+    await until(() => g.session.interpolator.count === 1);
+    assert.equal(g.session.stalled(), false, '届いたら解ける');
+    g.session.onRelay({ from: 0, data: { type: 'host_visibility', hidden: true } });
+    g.session.onRelay({ from: 0, data: { type: 'host_visibility', hidden: 'no' } });
+    assert.equal(g.session.hostHidden, true, '形の違うものは無視する');
+    g.clock = 9000;
+    g.session.onRelay({ from: 0, data: { type: 'host_visibility', hidden: false } });
+    assert.equal(g.session.stalled(), false, '表示に戻った時刻から数え直す');
+    g.session.onRelay({ from: 2, data: { type: 'host_visibility', hidden: true } });
+    assert.equal(g.session.hostHidden, false, 'ホスト以外からは受けない');
+  });
+});
+
+describe('?perf=1 の計測(HostSession / GuestSession と中継サーバー)', { timeout: 15000 }, () => {
+  const Perf = require('../../src/client/js/coop/perf.js');
+
+  it('ホストはスナップショットの生成時間を測り、perf_ping に perf_pong を返す。ゲストは往復遅延と INPUT の送信時刻を記録する', async () => {
+    const clock = 0;
+    const hostPerf = new Perf({ now: () => clock, log() {} });
+    const { h, guests: [g] } = await room(1, { perf: hostPerf });
+    const guestPerf = new Perf({ now: () => g.clock, log() {} });
+    g.session.perf = guestPerf;
+    h.session.startGame(9);
+    const state = gameState();
+    const net = h.session.net(() => state.source, TILE);
+    net.onLevelLoaded(state.map, () => {});
+    await g.onLevelLoad.wait();
+    g.session.sendLevelReady(2);
+    net.afterDraw(0);
+    assert.equal(hostPerf.snapshots.count, 1);
+
+    g.clock = 1000;
+    g.session.perfPing();
+    g.session.perfPing();   // (間隔に達していない)
+    g.clock = 1150;
+    await until(() => guestPerf.rtts.count === 1);
+    assert.equal(guestPerf.rtts.values[0], 150);
+    g.clock = 5999;
+    g.session.perfPing();
+    g.clock = 6000;
+    g.session.perfPing();
+    await until(() => guestPerf.rtts.count === 2);
+
+    g.session.sendInput(INPUT_BIT.RIGHT);
+    assert.equal(guestPerf.waiting[1], 1, 'seq 1 の送信時刻');
+    assert.equal(guestPerf.sentAt[1], 6000);
+  });
+
+  it('perf がなければ測らない。不正な perf_ping / perf_pong は無視する', async () => {
+    const { h, guests: [g] } = await room(1);
+    h.session.startGame(9);
+    await g.onGameStart.wait();
+    g.session.perfPing();
+    g.session.onRelay({ from: 0, data: { type: 'perf_pong', t: 1 } });
+    h.session.onRelay({ from: 1, data: { type: 'perf_ping', t: 'x' } });
+    await sleep(50);
+    assert.equal(g.session.lastPerfPing, null);
+  });
+});
+
